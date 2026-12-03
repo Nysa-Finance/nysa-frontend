@@ -64,7 +64,11 @@ export async function readVault(v, markets, now) {
     state.vaultAllocationStrategy.map((x) => [String(x.reserve), BigInt(String(x.ctokenAllocation))]),
   )
 
-  const allocations = reserveAddrs.map((a) => {
+  // a reserve the curator zeroed and emptied stays listed on-chain: not an allocation any more
+  const allocated = reserveAddrs.filter(
+    (a) => Number(weights.get(a)?.targetWeight ?? 0) > 0 || n(holdings.investedInReserves.get(a)) >= 0.01,
+  )
+  const allocations = allocated.map((a) => {
     const r = reserves.get(a)
     const m = LIVE.find((x) => x.kaminoMarket === String(r.state.lendingMarket))
     const known =
