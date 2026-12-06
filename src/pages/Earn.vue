@@ -12,12 +12,44 @@ const router = useRouter()
 const pointsOpen = ref(false)
 const rows = computed(() => VAULTS.map((v) => ({ v, live: state.vaults[v.id] })))
 const go = (v) => router.push({ name: 'vault', params: { id: v.id } })
+// across vaults, weighted by deposits
+const utilization = computed(() => {
+  const live = Object.values(state.vaults)
+  const total = live.reduce((s, x) => s + x.totalUsd, 0)
+  return total > 0 ? live.reduce((s, x) => s + x.utilization * x.totalUsd, 0) / total : null
+})
 </script>
 
 <template>
   <div class="n-page-head">
     <h1 class="n-h1">Earn</h1>
-    <p class="n-sub">Deposit into curated vaults and earn yield from loans backed by tokenized real-world assets</p>
+    <p class="n-sub">
+      Deposit your assets into a Nysa-Curated Vault to benefit from Governance-Backed Curation, Open-Source Risk
+      Management, and deep, instantly withdrawable liquidity buffers.
+    </p>
+  </div>
+  <div class="n-stats ea-stats">
+    <div class="n-stat">
+      <div class="k">TVL</div>
+      <div class="v">
+        <span v-if="state.stats">{{ usd(state.stats.tvl) }}</span><span v-else class="n-skel" />
+      </div>
+    </div>
+    <div class="n-stat">
+      <div class="k">Active depositors</div>
+      <div class="v">
+        <span v-if="state.stats">{{ state.stats.depositors.toLocaleString('en-US') }}</span><span
+          v-else
+          class="n-skel"
+        />
+      </div>
+    </div>
+    <div class="n-stat">
+      <div class="k">Utilization rate</div>
+      <div class="v">
+        <span v-if="utilization != null">{{ pct(utilization) }}</span><span v-else class="n-skel" />
+      </div>
+    </div>
   </div>
   <div class="n-table ea-table">
     <div class="n-thead ea-grid">
@@ -121,6 +153,10 @@ const go = (v) => router.push({ name: 'vault', params: { id: v.id } })
 </template>
 
 <style scoped>
+.ea-stats {
+  grid-template-columns: repeat(3, 1fr);
+  margin-bottom: 22px;
+}
 .ea-grid {
   grid-template-columns: 1.8fr 1fr 1fr 1.1fr 1fr 1.1fr;
 }
