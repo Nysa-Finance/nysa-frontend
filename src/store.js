@@ -129,6 +129,7 @@ export const state = reactive({
   loopPositionReadStatus: {}, // absent positions are authoritative only when every configured read succeeded
   claimable: {},
   vaults: {},
+  stats: null, // { tvl, depositors } (server/stats.js)
   vaultPositions: {},
   walletName: null,
   wallets: [],
@@ -237,6 +238,7 @@ function showMarket(s) {
   marketAt = s.updatedAt
   state.reserves = s.reserves
   state.vaults = s.vaults ?? {}
+  state.stats = s.stats ?? null
   state.rewards = s.rewards
   state.localFork = s.localFork === true
   state.loaded = true
