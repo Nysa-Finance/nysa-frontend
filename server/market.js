@@ -14,6 +14,7 @@ import { short } from '../shared/format.js'
 import { rpc, NONE, LOCAL_FORK } from './rpc.js'
 import { createLatestReadPublisher, createRefresher } from './refresh.js'
 import { readVaults } from './vault.js'
+import { earnStats } from './stats.js'
 
 const require = createRequire(import.meta.url)
 const { Farms, fetchFarmState } = require('@kamino-finance/farms-sdk')
@@ -149,6 +150,7 @@ async function readAll() {
       reserves,
       rewards,
       vaults: vaults.views,
+      stats: earnStats(),
     },
   }
 }
