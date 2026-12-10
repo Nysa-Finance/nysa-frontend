@@ -106,7 +106,7 @@ services:
 
   plausible_events_db:
     # Plausible CE ships 24.12; this data already ran on 26.6 (Dependabot), and going back two majors is riskier than staying.
-    image: clickhouse/clickhouse-server:26.11.6.4-alpine@sha256:09deaa801cb1e7e88cda89c0cfcda3d53e7867ede70d91649f114aaa1d9dfc06
+    image: clickhouse/clickhouse-server:26.11.13.2-alpine@sha256:cbcd0cfbb82d7760d6fa7c152d622c81af3a2de0b8aa19dccc186601d57a05a2
     environment:
       CLICKHOUSE_SKIP_USER_SETUP: 1
     volumes:
