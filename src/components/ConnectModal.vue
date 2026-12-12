@@ -1,5 +1,6 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref } from 'vue'
+import NDialog from './NDialog.vue'
 import { state, connectWallet, deeplinkWallets, connectDeeplink } from '../store.js'
 import { MWA_NAME as MWA } from '../wallets.js'
 
@@ -33,52 +34,47 @@ async function connect(w) {
     busy.value = null
   }
 }
-const onKey = (e) => e.key === 'Escape' && emit('close')
-onMounted(() => addEventListener('keydown', onKey))
-onUnmounted(() => removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div class="overlay" @click.self="emit('close')">
-    <div class="n-dialog cm-modal" role="dialog" aria-modal="true" aria-labelledby="cm-title">
-      <div class="n-dialog-head">
-        <h3 id="cm-title" class="n-dialog-title">Connect <span class="grad">wallet</span></h3>
-        <button class="x-btn" aria-label="Close" @click="emit('close')">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path stroke-linecap="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-      <p class="n-dialog-sub cm-sub">Connect a Solana wallet to continue.</p>
-      <div class="cm-list">
-        <button v-for="w in state.wallets" :key="w.name" class="cm-wallet" :disabled="!!busy" @click="connect(w)">
-          <span v-if="w.name === MWA" class="cm-wallet-img cm-pair"
-            ><img src="/wallets/phantom.svg" alt="" /><img src="/wallets/solflare.svg" alt=""
-          /></span>
-          <img v-else class="cm-wallet-img" :src="w.icon" alt="" />
-          <span class="cm-wallet-name">{{ w.name === MWA ? 'Phantom, Solflare & other apps' : w.name }}</span>
-          <span v-if="busy === w.name" class="cm-spinner" />
-          <span v-else class="cm-arrow">→</span>
-        </button>
-        <button v-for="w in deeplinkWallets()" :key="w.name" class="cm-wallet" @click="connectDeeplink(w.name)">
-          <img class="cm-wallet-img" :src="w.icon" alt="" />
-          <span class="cm-wallet-name">{{ w.name }}</span>
-          <span class="cm-arrow">→</span>
-        </button>
-        <div v-if="deeplinkWallets().length" class="cm-hint">
-          Approve in the app, then you'll come back here automatically.
-        </div>
-        <div v-if="!state.wallets.length && !deeplinkWallets().length" class="cm-empty">
-          No Solana wallet detected. Install Phantom and refresh.
-        </div>
-      </div>
-      <div v-if="error" class="cm-error">
-        <div class="cm-error-t">Connection failed</div>
-        <div class="cm-error-m">{{ error }}</div>
-      </div>
-      <p class="cm-foot">Nysa on Solana runs on the Kamino Lend market</p>
+  <NDialog class="cm-modal" aria-labelledby="cm-title" @close="emit('close')">
+    <div class="n-dialog-head">
+      <h3 id="cm-title" class="n-dialog-title">Connect <span class="grad">wallet</span></h3>
+      <button class="x-btn" aria-label="Close" @click="emit('close')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path stroke-linecap="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
     </div>
-  </div>
+    <p class="n-dialog-sub cm-sub">Connect a Solana wallet to continue.</p>
+    <div class="cm-list">
+      <button v-for="w in state.wallets" :key="w.name" class="cm-wallet" :disabled="!!busy" @click="connect(w)">
+        <span v-if="w.name === MWA" class="cm-wallet-img cm-pair"
+          ><img src="/wallets/phantom.svg" alt="" /><img src="/wallets/solflare.svg" alt=""
+        /></span>
+        <img v-else class="cm-wallet-img" :src="w.icon" alt="" />
+        <span class="cm-wallet-name">{{ w.name === MWA ? 'Phantom, Solflare & other apps' : w.name }}</span>
+        <span v-if="busy === w.name" class="cm-spinner" />
+        <span v-else class="cm-arrow">→</span>
+      </button>
+      <button v-for="w in deeplinkWallets()" :key="w.name" class="cm-wallet" @click="connectDeeplink(w.name)">
+        <img class="cm-wallet-img" :src="w.icon" alt="" />
+        <span class="cm-wallet-name">{{ w.name }}</span>
+        <span class="cm-arrow">→</span>
+      </button>
+      <div v-if="deeplinkWallets().length" class="cm-hint">
+        Approve in the app, then you'll come back here automatically.
+      </div>
+      <div v-if="!state.wallets.length && !deeplinkWallets().length" class="cm-empty">
+        No Solana wallet detected. Install Phantom and refresh.
+      </div>
+    </div>
+    <div v-if="error" class="cm-error">
+      <div class="cm-error-t">Connection failed</div>
+      <div class="cm-error-m">{{ error }}</div>
+    </div>
+    <p class="cm-foot">Nysa on Solana runs on the Kamino Lend market</p>
+  </NDialog>
 </template>
 
 <style scoped>

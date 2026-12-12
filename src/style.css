@@ -987,24 +987,21 @@ input[type='checkbox']:disabled {
   max-width: 380px;
 }
 
-/* One dialog shell for every window: liquidation, Farm Points, the wallet picker, the transaction sheet, the Terms gate and
-   access restricted. Phones get it as a bottom sheet. */
-.overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
+/* One dialog shell for every window (components/NDialog.vue): liquidation, Farm Points, the wallet picker, the
+   transaction sheet, the Terms gate and access restricted. Phones get it as a bottom sheet. */
+.n-dialog::backdrop {
   background: #000000b8;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   animation: n-fade 0.2s ease-out;
+  /* with overscroll-behavior on the dialog, scrolling over the backdrop or past the dialog's end leaves the page still */
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 .n-dialog {
-  width: 100%;
+  width: calc(100% - 32px);
   max-width: 480px;
+  margin: auto; /* centred: the reset above clears the browser's own */
   max-height: calc(100vh - 32px);
   overflow-y: auto;
   background: var(--n-bg-2);
@@ -1012,6 +1009,7 @@ input[type='checkbox']:disabled {
   border-radius: 16px;
   padding: 24px;
   color: var(--n-text);
+  overscroll-behavior: contain;
   animation: n-rise 0.24s ease-out;
 }
 .n-dialog-head {
@@ -1052,11 +1050,9 @@ input[type='checkbox']:disabled {
   }
 }
 @media (max-width: 640px) {
-  .overlay {
-    align-items: flex-end;
-    padding: 0;
-  }
   .n-dialog {
+    width: 100%;
+    margin: auto 0 0;
     max-width: none;
     max-height: 92vh;
     border-radius: 16px 16px 0 0;
@@ -1066,8 +1062,8 @@ input[type='checkbox']:disabled {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .overlay,
-  .n-dialog {
+  .n-dialog,
+  .n-dialog::backdrop {
     animation: none;
   }
 }

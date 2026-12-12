@@ -1,43 +1,41 @@
 <script setup>
 import { ref } from 'vue'
+import NDialog from './NDialog.vue'
 import { acceptTos } from '../store.js'
 import { TOS_URL } from '../../shared/config.js'
 const agreed = ref(false)
 </script>
 
 <template>
-  <div class="overlay tos" role="dialog" aria-modal="true" aria-labelledby="tos-title">
-    <div class="n-dialog tos__card">
-      <img class="tos__mark" src="/brand/logo-mark-128.png" alt="Nysa" />
-      <div class="tos__tag">Terms of Service</div>
-      <h2 id="tos-title" class="n-dialog-title tos__title">Before you <span class="tos__grad">continue</span></h2>
-      <p class="tos__text">
-        To access the Nysa Finance interface you must read and agree to our Terms of Service. Please review them in full
-        before proceeding.
-      </p>
-      <a class="tos__link" :href="TOS_URL" target="_blank" rel="noopener noreferrer"
-        >Read the Terms of Service ↗&#xFE0E;</a
+  <NDialog class="tos" aria-labelledby="tos-title" :closable="false">
+    <img class="tos__mark" src="/brand/logo-mark-128.png" alt="Nysa" />
+    <div class="tos__tag">Terms of Service</div>
+    <h2 id="tos-title" class="n-dialog-title tos__title">Before you <span class="tos__grad">continue</span></h2>
+    <p class="tos__text">
+      To access the Nysa Finance interface you must read and agree to our Terms of Service. Please review them in full
+      before proceeding.
+    </p>
+    <a class="tos__link" :href="TOS_URL" target="_blank" rel="noopener noreferrer"
+      >Read the Terms of Service ↗&#xFE0E;</a
+    >
+    <label class="tos__check">
+      <input v-model="agreed" type="checkbox" />
+      <span
+        >I have read and agree to the
+        <a :href="TOS_URL" target="_blank" rel="noopener noreferrer">Terms of Service</a>.</span
       >
-      <label class="tos__check">
-        <input v-model="agreed" type="checkbox" />
-        <span
-          >I have read and agree to the
-          <a :href="TOS_URL" target="_blank" rel="noopener noreferrer">Terms of Service</a>.</span
-        >
-      </label>
-      <button class="tos__btn" :disabled="!agreed" @click="acceptTos">Accept &amp; Continue</button>
-    </div>
-  </div>
+    </label>
+    <button class="tos__btn" :disabled="!agreed" @click="acceptTos">Accept &amp; Continue</button>
+  </NDialog>
 </template>
 
 <style scoped>
 /* Blocking: a stronger scrim, and no Esc or outside click until the terms are accepted. */
 .tos {
-  z-index: 1100;
-  background: #000000d1;
-}
-.tos__card {
   text-align: center;
+}
+.tos::backdrop {
+  background: #000000d1;
 }
 .tos__mark {
   display: block;

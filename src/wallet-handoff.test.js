@@ -61,7 +61,9 @@ async function componentUrl(name, imports = {}) {
   return `data:text/javascript;base64,${Buffer.from(component).toString('base64')}`
 }
 const { default: WalletHandoff } = await import(
-  await componentUrl('WalletHandoff', { './TxProgress.vue': await componentUrl('TxProgress') })
+  await componentUrl('WalletHandoff', {
+    './TxProgress.vue': await componentUrl('TxProgress', { './NDialog.vue': await componentUrl('NDialog') }),
+  })
 )
 
 function element(type, text = '') {
