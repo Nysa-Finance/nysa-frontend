@@ -367,6 +367,22 @@ await assert.rejects(
   (error) => error.message === 'Swap provider is temporarily unavailable.' && !error.message.includes('secret'),
 )
 
+await assert.rejects(
+  buildSwap({
+    inputMint,
+    outputMint,
+    inputAmountBaseUnits: '100000000',
+    wallet,
+    feeAccount,
+    feeAccountMint: inputMint,
+    providerApiKey: 'test-key',
+    approvedPrograms,
+    routeProgramIdsByLabel: { 'Reviewed Test Venue': [venueProgram] },
+    fetcher: async () => ({ ok: false, status: 400, json: async () => ({ error: 'Insufficient liquidity' }) }),
+  }),
+  (error) => error.status === 400 && /Not enough liquidity/.test(error.message),
+)
+
 for (const response of [
   buildResponse({ overrides: { outputMint: inputMint } }),
   buildResponse({ overrides: { inAmount: '99999999' } }),

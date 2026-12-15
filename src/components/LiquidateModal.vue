@@ -1,6 +1,7 @@
 <script setup>
 // The quote is the backend's simulation of the real transaction: exactly what the program would pay out.
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
+import NDialog from './NDialog.vue'
 import { state, priceOf, loadLiquidationInfo, previewLiquidation, liquidate, useTx } from '../store.js'
 import { tok } from '../../shared/config.js'
 import { amt, usdFull, num, cleanAmount, short, hfText, hfColor } from '../../shared/format.js'
@@ -98,112 +99,105 @@ async function submit() {
   await loadInfo() // the loan as it is now (often no longer liquidatable), which also refreshes the server's list
   emit('done')
 }
-const onKey = (e) => e.key === 'Escape' && tx.status !== 'running' && emit('close')
-onMounted(() => addEventListener('keydown', onKey))
-onUnmounted(() => removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div class="overlay" @click.self="tx.status !== 'running' && emit('close')">
-    <div class="n-dialog lq-modal" role="dialog" aria-modal="true" aria-labelledby="lq-title">
-      <div class="n-dialog-head">
-        <div>
-          <h3 id="lq-title" class="n-dialog-title">Liquidate loan</h3>
-          <p class="n-dialog-sub">
-            Repay part of this loan's {{ debt.name }} debt and receive its {{ coll.name }} collateral plus a bonus.
-          </p>
-        </div>
-        <button class="x-btn" aria-label="Close" :disabled="tx.status === 'running'" @click="emit('close')">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path stroke-linecap="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+  <NDialog class="lq-modal" aria-labelledby="lq-title" :closable="tx.status !== 'running'" @close="emit('close')">
+    <div class="n-dialog-head">
+      <div>
+        <h3 id="lq-title" class="n-dialog-title">Liquidate loan</h3>
+        <p class="n-dialog-sub">
+          Repay part of this loan's {{ debt.name }} debt and receive its {{ coll.name }} collateral plus a bonus.
+        </p>
       </div>
+      <button class="x-btn" aria-label="Close" :disabled="tx.status === 'running'" @click="emit('close')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path stroke-linecap="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="lq-box">
+      <div class="n-kv">
+        <span class="k">Borrower</span><span class="v mono">{{ short(borrower, 6) }}</span>
+      </div>
+      <div class="n-kv">
+        <span class="k">Debt</span><span class="v">{{ info ? `${amt(info.debt, 2)} ${debt.name}` : '—' }}</span>
+      </div>
+      <div class="n-kv">
+        <span class="k">Health factor</span
+        ><span class="v" :style="info && { color: hfColor(info.hf) }">{{ info ? hfText(info.hf) : '—' }}</span>
+      </div>
+      <div class="n-kv">
+        <span class="k">Repayable now</span
+        ><span class="v">{{
+          info?.liquidatable ? `${amt(info.fullOnly ? info.debt : info.maxRepay, 2)} ${debt.name}` : '—'
+        }}</span>
+      </div>
+    </div>
+    <p v-if="infoError" class="n-warn">{{ infoError }}</p>
+
+    <template v-if="info && !info.liquidatable">
+      <p class="n-note">
+        This loan can't be liquidated anymore: its health factor is {{ hfText(info.hf) }}, above 1. It was probably just
+        liquidated, or prices moved.
+      </p>
+      <button class="n-btn-block" @click="emit('close')">Close</button>
+    </template>
+    <template v-else>
+      <div class="n-label">Repay ({{ debt.name }})</div>
+      <input
+        v-model="amount"
+        class="n-input"
+        type="text"
+        inputmode="decimal"
+        autocomplete="off"
+        placeholder="0.00"
+        :disabled="!on || !info?.liquidatable || info?.fullOnly"
+      />
+      <div class="lq-row">
+        <span>Wallet: {{ on ? `${amt(balance, 2)} ${debt.name}` : '—' }}</span>
+        <span v-if="info && !info.fullOnly" class="n-quick"
+          ><button :disabled="!on || !info.liquidatable || max <= 0" @click="amount = String(max)">Max</button></span
+        >
+      </div>
+      <p v-if="info?.fullOnly" class="n-note">
+        This loan is small, so Kamino requires it to be repaid in full in one liquidation.
+      </p>
 
       <div class="lq-box">
         <div class="n-kv">
-          <span class="k">Borrower</span><span class="v mono">{{ short(borrower, 6) }}</span>
+          <span class="k">You repay</span
+          ><span class="v">{{ quote ? `${amt(quote.repaid, 2)} ${debt.name}` : '—' }}</span>
         </div>
         <div class="n-kv">
-          <span class="k">Debt</span><span class="v">{{ info ? `${amt(info.debt, 2)} ${debt.name}` : '—' }}</span>
+          <span class="k">You receive</span
+          ><span class="v">{{ quote ? `${amt(quote.received, 4)} ${coll.name}` : quoting ? 'Simulating…' : '—' }}</span>
         </div>
         <div class="n-kv">
-          <span class="k">Health factor</span
-          ><span class="v" :style="info && { color: hfColor(info.hf) }">{{ info ? hfText(info.hf) : '—' }}</span>
+          <span class="k">Value received</span><span class="v">{{ quote ? usdFull(receivedUsd) : '—' }}</span>
         </div>
         <div class="n-kv">
-          <span class="k">Repayable now</span
-          ><span class="v">{{
-            info?.liquidatable ? `${amt(info.fullOnly ? info.debt : info.maxRepay, 2)} ${debt.name}` : '—'
+          <span class="k">Estimated profit</span
+          ><span class="v" :style="quote && { color: profit >= 0 ? 'var(--n-green)' : 'var(--n-red)' }">{{
+            quote ? usdFull(profit) : '—'
           }}</span>
         </div>
       </div>
-      <p v-if="infoError" class="n-warn">{{ infoError }}</p>
+      <p class="lq-hint">
+        Quote from a simulation of the real transaction. It will pay out at least 99% of it, or fail without being
+        executed. Bots often liquidate first: if this loan is liquidated before you, the transaction is never sent.
+      </p>
 
-      <template v-if="info && !info.liquidatable">
-        <p class="n-note">
-          This loan can't be liquidated anymore: its health factor is {{ hfText(info.hf) }}, above 1. It was probably
-          just liquidated, or prices moved.
-        </p>
-        <button class="n-btn-block" @click="emit('close')">Close</button>
-      </template>
-      <template v-else>
-        <div class="n-label">Repay ({{ debt.name }})</div>
-        <input
-          v-model="amount"
-          class="n-input"
-          type="text"
-          inputmode="decimal"
-          autocomplete="off"
-          placeholder="0.00"
-          :disabled="!on || !info?.liquidatable || info?.fullOnly"
-        />
-        <div class="lq-row">
-          <span>Wallet: {{ on ? `${amt(balance, 2)} ${debt.name}` : '—' }}</span>
-          <span v-if="info && !info.fullOnly" class="n-quick"
-            ><button :disabled="!on || !info.liquidatable || max <= 0" @click="amount = String(max)">Max</button></span
-          >
-        </div>
-        <p v-if="info?.fullOnly" class="n-note">
-          This loan is small, so Kamino requires it to be repaid in full in one liquidation.
-        </p>
-
-        <div class="lq-box">
-          <div class="n-kv">
-            <span class="k">You repay</span
-            ><span class="v">{{ quote ? `${amt(quote.repaid, 2)} ${debt.name}` : '—' }}</span>
-          </div>
-          <div class="n-kv">
-            <span class="k">You receive</span
-            ><span class="v">{{
-              quote ? `${amt(quote.received, 4)} ${coll.name}` : quoting ? 'Simulating…' : '—'
-            }}</span>
-          </div>
-          <div class="n-kv">
-            <span class="k">Value received</span><span class="v">{{ quote ? usdFull(receivedUsd) : '—' }}</span>
-          </div>
-          <div class="n-kv">
-            <span class="k">Estimated profit</span
-            ><span class="v" :style="quote && { color: profit >= 0 ? 'var(--n-green)' : 'var(--n-red)' }">{{
-              quote ? usdFull(profit) : '—'
-            }}</span>
-          </div>
-        </div>
-        <p class="lq-hint">
-          Quote from a simulation of the real transaction. It will pay out at least 99% of it, or fail without being
-          executed. Bots often liquidate first: if this loan is liquidated before you, the transaction is never sent.
-        </p>
-
-        <p v-if="warning || quoteError" class="n-warn">{{ warning || quoteError }}</p>
-        <button class="n-btn-block" :disabled="!canSubmit" @click="submit">Liquidate</button>
-      </template>
-      <TxProgress :tx="tx" @dismiss="reset" />
-    </div>
-  </div>
+      <p v-if="warning || quoteError" class="n-warn">{{ warning || quoteError }}</p>
+      <button class="n-btn-block" :disabled="!canSubmit" @click="submit">Liquidate</button>
+    </template>
+    <TxProgress :tx="tx" @dismiss="reset" />
+  </NDialog>
 </template>
 
 <style scoped>
-.lq-modal {
+.lq-modal[open] {
   display: flex;
   flex-direction: column;
   gap: 14px;
