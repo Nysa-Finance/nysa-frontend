@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed } from 'vue'
+import NDialog from './NDialog.vue'
 import { state } from '../store.js'
 import { txUrl } from '../../shared/config.js'
 const props = defineProps({ tx: Object, handoff: Boolean })
@@ -25,23 +26,20 @@ const message = computed(
 )
 // A finished sheet closes like every dialog: Esc or a click outside. A running one stays until it settles.
 const closable = computed(() => props.tx.status === 'success' || props.tx.status === 'error')
-const onKey = (e) => e.key === 'Escape' && closable.value && emit('dismiss')
-onMounted(() => globalThis.addEventListener?.('keydown', onKey)) // absent where tests mount it without a DOM
-onUnmounted(() => globalThis.removeEventListener?.('keydown', onKey))
 </script>
 
 <template>
   <Teleport to="body">
     <!-- An iOS wallet handoff replaces the panel's own sheet: one sheet at a time. -->
-    <div
+    <NDialog
       v-if="tx.status !== 'idle' && (handoff || !state.handoff)"
-      class="overlay sheet-wrap"
-      role="dialog"
-      aria-modal="true"
+      class="sheet"
+      :class="tx.status"
       :aria-label="title"
-      @click.self="closable && emit('dismiss')"
+      :closable="closable"
+      @close="emit('dismiss')"
     >
-      <div class="n-dialog sheet" :class="tx.status" role="status">
+      <div class="sheet-body" role="status">
         <span v-if="tx.status === 'running'" class="mark spin" />
         <span v-else-if="tx.status === 'success'" class="mark tick">✓</span>
         <span v-else-if="tx.status === 'error'" class="mark cross">✕</span>
@@ -61,16 +59,15 @@ onUnmounted(() => globalThis.removeEventListener?.('keydown', onKey))
           {{ tx.status === 'success' ? 'Done' : 'Close' }}
         </button>
       </div>
-    </div>
+    </NDialog>
   </Teleport>
 </template>
 
 <style scoped>
-.sheet-wrap {
-  z-index: 110;
-}
 .sheet {
   max-width: 420px;
+}
+.sheet-body {
   display: flex;
   flex-direction: column;
   align-items: center;
