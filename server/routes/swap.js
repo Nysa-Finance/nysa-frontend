@@ -185,7 +185,7 @@ export const swapRoutes = [
               const status = /fee account is configured/i.test(error.message) ? 503 : 400
               return send(res, status, { error: error.message })
             }
-            if (error instanceof SwapError) return send(res, 502, { error: error.message })
+            if (error instanceof SwapError) return send(res, error.status ?? 502, { error: error.message })
             const { status, error: message } = explain(
               error,
               'swap quote',
@@ -227,7 +227,7 @@ export const swapRoutes = [
       } catch (error) {
         if (error instanceof SwapExecutionError) return send(res, 503, { error: error.message })
         if (error instanceof SwapRouteError) return send(res, 503, { error: error.message })
-        if (error instanceof SwapError) return send(res, 502, { error: error.message })
+        if (error instanceof SwapError) return send(res, error.status ?? 502, { error: error.message })
         const { status, error: message } = explain(
           error,
           'swap build',

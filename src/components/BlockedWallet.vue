@@ -1,27 +1,31 @@
 <script setup>
 import { state } from '../store.js'
 import { short } from '../../shared/format.js'
+import NDialog from './NDialog.vue'
 </script>
 
 <template>
-  <div v-if="state.blockedWallet" class="overlay bw" role="alertdialog" aria-modal="true" aria-labelledby="bw-title">
-    <div class="n-dialog bw-card">
-      <h2 id="bw-title" class="n-dialog-title">Access restricted</h2>
-      <p class="bw-text">
-        The wallet <span class="mono">{{ short(state.blockedWallet, 4, 4) }}</span> appears on the US Treasury's OFAC
-        sanctions list, so it can't be used with the Nysa interface. It has been disconnected.
-      </p>
-      <button class="bw-btn" @click="state.blockedWallet = null">Close</button>
-    </div>
-  </div>
+  <NDialog
+    v-if="state.blockedWallet"
+    class="bw"
+    role="alertdialog"
+    aria-labelledby="bw-title"
+    @close="state.blockedWallet = null"
+  >
+    <h2 id="bw-title" class="n-dialog-title">Access restricted</h2>
+    <p class="bw-text">
+      The wallet <span class="mono">{{ short(state.blockedWallet, 4, 4) }}</span> appears on the US Treasury's OFAC
+      sanctions list, so it can't be used with the Nysa interface. It has been disconnected.
+    </p>
+    <button class="bw-btn" @click="state.blockedWallet = null">Close</button>
+  </NDialog>
 </template>
 
 <style scoped>
-.bw {
-  z-index: 1200;
+.bw::backdrop {
   background: #000000d1;
 }
-.bw-card {
+.bw {
   max-width: 420px;
   border-color: #ff5d5d66;
   text-align: center;

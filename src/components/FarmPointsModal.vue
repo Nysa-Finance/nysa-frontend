@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted } from 'vue'
+import NDialog from './NDialog.vue'
 import { state, loadPoints, myPoints } from '../store.js'
 import { explorer } from '../../shared/config.js'
 import { short, ago } from '../../shared/format.js'
@@ -12,78 +13,73 @@ const me = computed(myPoints)
 const stale = computed(() => board.value && Date.now() / 1000 - board.value.updatedTs > 3 * 3600)
 
 onMounted(loadPoints)
-const onKey = (e) => e.key === 'Escape' && emit('close')
-onMounted(() => addEventListener('keydown', onKey))
-onUnmounted(() => removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div class="overlay" @click.self="emit('close')">
-    <div class="n-dialog fp-modal" role="dialog" aria-modal="true" aria-labelledby="fp-title">
-      <div class="n-dialog-head">
-        <div>
-          <h3 id="fp-title" class="n-dialog-title">Farm Points</h3>
-          <p class="n-dialog-sub">Points accrue as deposited balance × time. Updated every hour.</p>
-        </div>
-        <button class="x-btn" aria-label="Close" @click="emit('close')">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path stroke-linecap="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+  <NDialog class="fp-modal" aria-labelledby="fp-title" @close="emit('close')">
+    <div class="n-dialog-head">
+      <div>
+        <h3 id="fp-title" class="n-dialog-title">Farm Points</h3>
+        <p class="n-dialog-sub">Points accrue as deposited balance × time. Updated every hour.</p>
       </div>
-      <div class="fp-you" :class="{ ranked: me }">
-        <template v-if="me">
-          <div class="fp-you-rank">#{{ me.rank }}</div>
-          <div>
-            <div class="fp-you-k">Your points</div>
-            <div class="fp-you-v">{{ fmt(me.points) }}</div>
-          </div>
-          <div>
-            <div class="fp-you-k">Your deposits</div>
-            <div class="fp-you-v sm">${{ fmt(me.supplied) }}</div>
-          </div>
-        </template>
-        <span v-else-if="!board && !error" class="n-skel" style="min-width: 180px" />
-        <div v-else-if="state.address" class="fp-you-note">
-          No points for <b>{{ short(state.address, 6) }}</b> yet. Deposit in this market: your first points appear
-          within about two hours (snapshots run every hour).
-        </div>
-        <div v-else class="fp-you-note">
-          <button class="fp-connect" @click="state.connectOpen = true">Connect a wallet</button> to see your position.
-        </div>
-      </div>
-      <div v-if="error" class="n-empty fp-block">{{ error }}</div>
-      <div v-else-if="!board" class="fp-block">
-        <div v-for="i in 6" :key="i" class="fp-row">
-          <span class="n-skel" style="min-width: 28px" /><span class="n-skel" style="min-width: 140px" /><span
-            class="n-skel"
-          />
-        </div>
-      </div>
-      <div v-else-if="!board.rows.length" class="n-empty fp-block">No one is farming this market yet.</div>
-      <div v-else class="fp-table">
-        <div class="fp-row head">
-          <div>#</div>
-          <div>Address</div>
-          <div>Points</div>
-        </div>
-        <div v-for="r in board.rows" :key="r.address" class="fp-row" :class="{ me: r.address === state.address }">
-          <div class="fp-rank">{{ r.rank }}</div>
-          <div class="fp-addr">
-            <a :href="explorer(r.address)" target="_blank" rel="noopener noreferrer" class="fp-link">{{
-              short(r.address, 6)
-            }}</a>
-            <span v-if="r.address === state.address" class="fp-tag">You</span>
-          </div>
-          <div class="n-num">{{ fmt(r.points) }}</div>
-        </div>
-      </div>
-      <p v-if="board" class="fp-foot">
-        <span :class="{ warn: stale }">Updated {{ ago(board.updatedTs) }}</span
-        ><template v-if="stale"> — the last snapshot may have failed.</template>
-      </p>
+      <button class="x-btn" aria-label="Close" @click="emit('close')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path stroke-linecap="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
     </div>
-  </div>
+    <div class="fp-you" :class="{ ranked: me }">
+      <template v-if="me">
+        <div class="fp-you-rank">#{{ me.rank }}</div>
+        <div>
+          <div class="fp-you-k">Your points</div>
+          <div class="fp-you-v">{{ fmt(me.points) }}</div>
+        </div>
+        <div>
+          <div class="fp-you-k">Your deposits</div>
+          <div class="fp-you-v sm">${{ fmt(me.supplied) }}</div>
+        </div>
+      </template>
+      <span v-else-if="!board && !error" class="n-skel" style="min-width: 180px" />
+      <div v-else-if="state.address" class="fp-you-note">
+        No points for <b>{{ short(state.address, 6) }}</b> yet. Deposit in this market: your first points appear within
+        about two hours (snapshots run every hour).
+      </div>
+      <div v-else class="fp-you-note">
+        <button class="fp-connect" @click="state.connectOpen = true">Connect a wallet</button> to see your position.
+      </div>
+    </div>
+    <div v-if="error" class="n-empty fp-block">{{ error }}</div>
+    <div v-else-if="!board" class="fp-block">
+      <div v-for="i in 6" :key="i" class="fp-row">
+        <span class="n-skel" style="min-width: 28px" /><span class="n-skel" style="min-width: 140px" /><span
+          class="n-skel"
+        />
+      </div>
+    </div>
+    <div v-else-if="!board.rows.length" class="n-empty fp-block">No one is farming this market yet.</div>
+    <div v-else class="fp-table">
+      <div class="fp-row head">
+        <div>#</div>
+        <div>Address</div>
+        <div>Points</div>
+      </div>
+      <div v-for="r in board.rows" :key="r.address" class="fp-row" :class="{ me: r.address === state.address }">
+        <div class="fp-rank">{{ r.rank }}</div>
+        <div class="fp-addr">
+          <a :href="explorer(r.address)" target="_blank" rel="noopener noreferrer" class="fp-link">{{
+            short(r.address, 6)
+          }}</a>
+          <span v-if="r.address === state.address" class="fp-tag">You</span>
+        </div>
+        <div class="n-num">{{ fmt(r.points) }}</div>
+      </div>
+    </div>
+    <p v-if="board" class="fp-foot">
+      <span :class="{ warn: stale }">Updated {{ ago(board.updatedTs) }}</span
+      ><template v-if="stale"> — the last snapshot may have failed.</template>
+    </p>
+  </NDialog>
 </template>
 
 <style scoped>
