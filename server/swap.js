@@ -404,6 +404,9 @@ export async function buildSwap({
     if (requestSignal.aborted) throw new SwapError('Swap provider request was cancelled or timed out.')
     throw new SwapError('Swap provider is temporarily unavailable.')
   }
+  // Past what the reviewed DEXes hold (about 640K USDC into USDY), Jupiter answers 400: the amount, not an outage.
+  if (response?.status === 400 && /liquidity|route/i.test((await response.json().catch(() => null))?.error))
+    throw Object.assign(new SwapError('Not enough liquidity for this amount. Try a smaller one.'), { status: 400 })
   if (!response?.ok) throw new SwapError('Swap provider is temporarily unavailable.')
   let body
   try {
