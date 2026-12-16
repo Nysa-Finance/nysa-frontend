@@ -1,0 +1,898 @@
+{
+  "capturedAt": "2026-12-15",
+  "source": "live Nest API, read-only quotes at the amounts in each request (base units). Captured to bracket Plume minimums and fee rounding. No owner, nothing signed",
+  "mintFast": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "1",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 400,
+      "body": {
+        "error": "USDC amount must exceed the CCTP fee",
+        "code": "INVALID_REQUEST",
+        "retryable": false,
+        "requestId": "cmxp1czh81plk0ms6e6341coo"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "10",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "fast",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "10",
+          "cctpFeeAmount": "1",
+          "netDepositAmount": "9",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "7",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "100",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "fast",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "100",
+          "cctpFeeAmount": "1",
+          "netDepositAmount": "99",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "87",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "999",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "fast",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "999",
+          "cctpFeeAmount": "1",
+          "netDepositAmount": "998",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "886",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "1000",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "fast",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "1000",
+          "cctpFeeAmount": "1",
+          "netDepositAmount": "999",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "887",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "10000",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "fast",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "10000",
+          "cctpFeeAmount": "1",
+          "netDepositAmount": "9999",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "8886",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "1000000",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "fast",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "1000000",
+          "cctpFeeAmount": "100",
+          "netDepositAmount": "999900",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "888631",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    }
+  ],
+  "mintStandard": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "1",
+          "finality": "standard"
+        }
+      },
+      "httpStatus": 400,
+      "body": {
+        "error": "Deposit is too small to mint shares after vault fees",
+        "code": "INVALID_REQUEST",
+        "retryable": false,
+        "requestId": "cmxp1d70e1q8h0ms634liedoj"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "1000",
+          "finality": "standard"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "standard",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "1000",
+          "cctpFeeAmount": "0",
+          "netDepositAmount": "1000",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "888",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    }
+  ],
+  "redeemInstant": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "1"
+        }
+      },
+      "httpStatus": 400,
+      "body": {
+        "error": "Instant redemption proceeds do not exceed the CCTP fee",
+        "code": "REDEMPTION_QUOTE_REJECTED",
+        "retryable": false,
+        "requestId": "cmxp1d9d91q370ms61kxg3urx"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "10"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "shareAmount": "10",
+          "shareDecimals": 6,
+          "redemptionAmount": "11",
+          "redemptionDecimals": 6,
+          "feeAmount": "0",
+          "fees": {
+            "ratePpm": 1500,
+            "flatAmount": "0",
+            "maxRatePpm": 200000,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "1",
+          "netRedemptionAmount": "10"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "100"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "shareAmount": "100",
+          "shareDecimals": 6,
+          "redemptionAmount": "112",
+          "redemptionDecimals": 6,
+          "feeAmount": "0",
+          "fees": {
+            "ratePpm": 1500,
+            "flatAmount": "0",
+            "maxRatePpm": 200000,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "1",
+          "netRedemptionAmount": "111"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "1000"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "shareAmount": "1000",
+          "shareDecimals": 6,
+          "redemptionAmount": "1124",
+          "redemptionDecimals": 6,
+          "feeAmount": "1",
+          "fees": {
+            "ratePpm": 1500,
+            "flatAmount": "0",
+            "maxRatePpm": 200000,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "1",
+          "netRedemptionAmount": "1123"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "10000"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "shareAmount": "10000",
+          "shareDecimals": 6,
+          "redemptionAmount": "11236",
+          "redemptionDecimals": 6,
+          "feeAmount": "16",
+          "fees": {
+            "ratePpm": 1500,
+            "flatAmount": "0",
+            "maxRatePpm": 200000,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "3",
+          "netRedemptionAmount": "11233"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "1000000"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "shareAmount": "1000000",
+          "shareDecimals": 6,
+          "redemptionAmount": "1123526",
+          "redemptionDecimals": 6,
+          "feeAmount": "1687",
+          "fees": {
+            "ratePpm": 1500,
+            "flatAmount": "0",
+            "maxRatePpm": 200000,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "225",
+          "netRedemptionAmount": "1123301"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "10000000"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "shareAmount": "10000000",
+          "shareDecimals": 6,
+          "redemptionAmount": "11235252",
+          "redemptionDecimals": 6,
+          "feeAmount": "16878",
+          "fees": {
+            "ratePpm": 1500,
+            "flatAmount": "0",
+            "maxRatePpm": 200000,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "2248",
+          "netRedemptionAmount": "11233004"
+        }
+      }
+    }
+  ],
+  "asyncQuote": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/async-redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "1"
+        }
+      },
+      "httpStatus": 400,
+      "body": {
+        "error": "Async redemption proceeds do not exceed the CCTP fee",
+        "code": "REDEMPTION_QUOTE_REJECTED",
+        "retryable": false,
+        "requestId": "cmxp1dghe1pms0ms639rpe76b"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/async-redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "10"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "shareAmount": "10",
+          "shareDecimals": 6,
+          "redemptionAmount": "11",
+          "redemptionDecimals": 6,
+          "feeAmount": "0",
+          "fees": {
+            "ratePpm": 0,
+            "flatAmount": "0",
+            "maxRatePpm": 1500,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "1",
+          "netRedemptionAmount": "10",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "composerAddress": "0x9053e541c4bf3f44a8dbb7e25625639b6d0b62c9",
+          "complianceVersion": "v1",
+          "isDefault": true,
+          "fulfillmentTimeHours": 24
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/async-redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "100"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "shareAmount": "100",
+          "shareDecimals": 6,
+          "redemptionAmount": "112",
+          "redemptionDecimals": 6,
+          "feeAmount": "0",
+          "fees": {
+            "ratePpm": 0,
+            "flatAmount": "0",
+            "maxRatePpm": 1500,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "1",
+          "netRedemptionAmount": "111",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "composerAddress": "0x9053e541c4bf3f44a8dbb7e25625639b6d0b62c9",
+          "complianceVersion": "v1",
+          "isDefault": true,
+          "fulfillmentTimeHours": 24
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/async-redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "1000"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "shareAmount": "1000",
+          "shareDecimals": 6,
+          "redemptionAmount": "1125",
+          "redemptionDecimals": 6,
+          "feeAmount": "0",
+          "fees": {
+            "ratePpm": 0,
+            "flatAmount": "0",
+            "maxRatePpm": 1500,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "1",
+          "netRedemptionAmount": "1124",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "composerAddress": "0x9053e541c4bf3f44a8dbb7e25625639b6d0b62c9",
+          "complianceVersion": "v1",
+          "isDefault": true,
+          "fulfillmentTimeHours": 24
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/async-redeem/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountNestToken": "1000000"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "redemptionAsset": "USDC",
+          "shareAmount": "1000000",
+          "shareDecimals": 6,
+          "redemptionAmount": "1125213",
+          "redemptionDecimals": 6,
+          "feeAmount": "0",
+          "fees": {
+            "ratePpm": 0,
+            "flatAmount": "0",
+            "maxRatePpm": 1500,
+            "maxFlatAmount": "0"
+          },
+          "cctpFeeAmount": "226",
+          "netRedemptionAmount": "1124987",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+          "composerAddress": "0x9053e541c4bf3f44a8dbb7e25625639b6d0b62c9",
+          "complianceVersion": "v1",
+          "isDefault": true,
+          "fulfillmentTimeHours": 24
+        }
+      }
+    }
+  ],
+  "mintFastExtra": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "2",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 400,
+      "body": {
+        "error": "Deposit is too small to mint shares after vault fees",
+        "code": "INVALID_REQUEST",
+        "retryable": false,
+        "requestId": "cmxp1n1tk1pxl0ms6hnj51r6f"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "5",
+          "finality": "fast"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "fast",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "5",
+          "cctpFeeAmount": "1",
+          "netDepositAmount": "4",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "3",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    }
+  ],
+  "mintStandardExtra": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "2",
+          "finality": "standard"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "standard",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "2",
+          "cctpFeeAmount": "0",
+          "netDepositAmount": "2",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "1",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "5",
+          "finality": "standard"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "standard",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "5",
+          "cctpFeeAmount": "0",
+          "netDepositAmount": "5",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "4",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "10",
+          "finality": "standard"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "standard",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "10",
+          "cctpFeeAmount": "0",
+          "netDepositAmount": "10",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "8",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "100",
+          "finality": "standard"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "standard",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "100",
+          "cctpFeeAmount": "0",
+          "netDepositAmount": "100",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "88",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/solana/nest/mint/quote",
+        "body": {
+          "nestVaultSlug": "nest-opal-vault",
+          "rawAmountUsdc": "500",
+          "finality": "standard"
+        }
+      },
+      "httpStatus": 200,
+      "body": {
+        "data": {
+          "nestVaultSlug": "nest-opal-vault",
+          "finality": "standard",
+          "depositAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "depositDecimals": 6,
+          "rawAmountUsdc": "500",
+          "cctpFeeAmount": "0",
+          "netDepositAmount": "500",
+          "vaultDepositFeeAmount": "0",
+          "vaultDepositFees": {
+            "ratePpm": 0,
+            "flatAmount": "0"
+          },
+          "rate": "1125213",
+          "rateDecimals": 6,
+          "shareTokenAddress": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+          "shareDecimals": 6,
+          "shareAmount": "444",
+          "complianceVersion": "v2",
+          "composerAddress": "0x8b5719c762519af58723efffbe1e47ff80ceb823",
+          "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0"
+        }
+      }
+    }
+  ]
+}

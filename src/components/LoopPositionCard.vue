@@ -6,7 +6,9 @@ import TokenIcon from './TokenIcon.vue'
 
 defineProps({
   position: { type: Object, required: true },
-  view: { type: Object, required: true }, // net, netApy, leverage, liqPrice, hf, readiness (Loop.vue positionView)
+  rounds: Boolean, // a plume-rounds loop: the close is repay from balance, not gated on the atomic close (D8)
+  closeLabel: { type: String, default: 'Repay from balance' }, // a rounds close: 'Withdraw nOPAL' once the debt is repaid
+  view: { type: Object, required: true }, // net, netApy, leverage, liqPrice, hf, readiness, roundsReason (Loop.vue positionView)
   picked: Boolean, // just opened, or linked to from the portfolio
   acting: Boolean, // a transaction is running
 })
@@ -49,10 +51,16 @@ defineEmits(['close'])
       </div>
     </div>
     <div class="close">
-      <button class="n-btn-grad" :disabled="acting || !view.readiness?.executionEnabled" @click="$emit('close')">
-        {{ acting ? 'Preparing…' : 'Close loop' }}
+      <button
+        class="n-btn-grad"
+        :disabled="acting || (!rounds && !view.readiness?.executionEnabled)"
+        @click="$emit('close')"
+      >
+        {{ acting ? 'Preparing…' : rounds ? closeLabel : 'Close loop' }}
       </button>
-      <span v-if="!view.readiness?.executionEnabled" class="why">Closing isn't available yet.</span>
+      <span v-if="!rounds && !view.readiness?.executionEnabled" class="why">{{
+        view.roundsReason ?? "Closing isn't available yet."
+      }}</span>
     </div>
   </section>
 </template>

@@ -23,13 +23,13 @@ setInterval(() => {
   for (const [k, e] of hits) if (Date.now() - e.start > 60_000) hits.delete(k)
 }, 60_000).unref()
 
-export async function jsonBody(req) {
+export async function jsonBody(req, { limit = 4096 } = {}) {
   if (!String(req.headers['content-type']).startsWith('application/json'))
     throw new UserError('Expected application/json')
   let raw = ''
   for await (const chunk of req) {
     raw += chunk
-    if (raw.length > 4096) throw new UserError('Request too large')
+    if (raw.length > limit) throw new UserError('Request too large')
   }
   try {
     return JSON.parse(raw)
@@ -62,5 +62,17 @@ export const geoBlocked = (req) => GEO_BLOCKED.has(req.headers['cf-ipcountry'])
 export const GEO_REFUSED = {
   error:
     'This market is not available in your country (United States, Canada and sanctioned countries). You can still repay and withdraw.',
+  geoBlocked: true,
+}
+// Plume's restricted jurisdictions (its geographic-restrictions page, fetched 2026-12-15; Plume may change it) plus
+// GEO_BLOCKED. Gates Nysa's Plume routes and the nOPAL loop's preview and rounds, never repay or withdraw (NFR-03).
+const PLUME_GEO_BLOCKED = new Set([
+  ...GEO_BLOCKED,
+  ...'AF AO BY BI CF CI CU CY CD ET GE GW IR LB LR LY ML MH MM NI KP CG RU SG SO SS SD SY UA US VE YE ZW'.split(' '),
+])
+export const plumeGeoBlocked = (req) => PLUME_GEO_BLOCKED.has(req.headers['cf-ipcountry'])
+export const PLUME_GEO_REFUSED = {
+  error:
+    "Plume doesn't allow this in your country (its restricted list includes the United States and Singapore). You can still repay and withdraw.",
   geoBlocked: true,
 }

@@ -650,12 +650,13 @@ export async function sendSigned({
   intentStore,
   intentId,
   requireIntent = false,
+  intentKind = 'lending-build',
 }) {
   return relaySignedTransaction({
     tx,
     wallet,
     refuse: (signed, owner) =>
-      relayRefusal(signed, owner, { approvedProgramIds, intentStore, intentId, requireIntent }),
+      relayRefusal(signed, owner, { approvedProgramIds, intentStore, intentId, requireIntent, intentKind }),
     send: async (signed) => {
       try {
         return await rpc.sendTransaction(signed, { encoding: 'base64', preflightCommitment: 'confirmed' }).send()
@@ -670,7 +671,7 @@ export async function sendSigned({
 
 export async function resolveTransactionStatus(
   signature,
-  { getSignatureStatuses, getTransaction, onConfirmed = async () => {} } = {},
+  { getSignatureStatuses, getTransaction, onConfirmed = async () => {}, failOnReadError = false } = {},
 ) {
   if (
     typeof signature !== 'string' ||
@@ -687,7 +688,9 @@ export async function resolveTransactionStatus(
     let historical
     try {
       historical = await getSignatureStatuses([signature], { searchTransactionHistory: true })
-    } catch {
+    } catch (error) {
+      // failOnReadError (the rounds' reconciliation): a failed read is not a finding; the caller keeps its pending record.
+      if (failOnReadError) throw error
       return { status: 'pending' }
     }
     s = historical?.value?.[0] ?? null
@@ -736,14 +739,25 @@ export async function resolveTransactionStatus(
 }
 
 // A confirmed transaction refreshes everyone's market cache in the background; past the recent status cache, the RPC
-// searches its history before answering unknown.
+// searches its history before answering unknown. A failed history read answers pending (lending and loop routes poll this).
 export async function txStatus(signature) {
+  return txStatusFor(signature)
+}
+
+// The rounds' reconciliation (nopal-loop.js reconcilePending): a failed read throws, so a read error can never be taken
+// for "not on chain" and clear a pending record.
+export async function txStatusStrict(signature) {
+  return txStatusFor(signature, { strict: true })
+}
+
+export function txStatusFor(signature, { strict = false, rpcClient = rpc } = {}) {
   return resolveTransactionStatus(signature, {
-    getSignatureStatuses: (signatures, config) => rpc.getSignatureStatuses(signatures, config).send(),
-    getTransaction: (sig, config) => rpc.getTransaction(sig, config).send(),
+    getSignatureStatuses: (signatures, config) => rpcClient.getSignatureStatuses(signatures, config).send(),
+    getTransaction: (sig, config) => rpcClient.getTransaction(sig, config).send(),
     onConfirmed: async (sig) => {
       if (await confirmedHere(sig, landed)) refreshSoon()
     },
+    failOnReadError: strict,
   })
 }
 

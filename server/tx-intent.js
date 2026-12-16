@@ -429,6 +429,16 @@ export function createSwapIntentStore({
       intents.delete(id)
       return { id: intent.id, wallet: intent.wallet, expiresAt: intent.expiresAt, metadata: clone(intent.metadata) }
     },
+    // Drops an unused intent (a Get nOPAL fee whose mint failed): it can no longer be consumed.
+    discard(id) {
+      return intents.delete(id)
+    },
+    // Reads an unexpired intent without consuming it; null when unknown or expired.
+    peek(id) {
+      const intent = intents.get(id)
+      if (!intent || now() >= intent.expiresAt) return null
+      return { id: intent.id, wallet: intent.wallet, expiresAt: intent.expiresAt, metadata: clone(intent.metadata) }
+    },
     size() {
       const at = now()
       if (!Number.isFinite(at)) throw new TransactionIntentError('Invalid transaction intent clock.')
@@ -467,6 +477,58 @@ export function createBorrowerFlowIntentStore(options = {}) {
       const intent = store.assertAndConsume(id, wallet, messageBytes)
       validateBorrowerFlowMetadata(intent.metadata)
       return intent
+    },
+    size() {
+      return store.size()
+    },
+  }
+}
+
+// Get nOPAL (Plume's mint and Nysa's fee transfer, D6): the two intents of one group, bound to their own digests.
+// nOPAL rounds (Phase 5, D3, D10) use the same store: 'nopal-round' is the Kamino round transaction, 'plume-mint' the
+// mint of a round. The unwind (Phase 6) adds the two Plume redemptions: 'plume-redeem' (instant) and 'plume-async-redeem'
+// (standard). Each relays under its own kind only (relay.js).
+const PLUME_INTENT_KINDS = new Set(['plume-mint', 'nysa-fee', 'nopal-round', 'plume-redeem', 'plume-async-redeem'])
+function validatePlumeMetadata(metadata) {
+  if (
+    !metadata ||
+    typeof metadata !== 'object' ||
+    Array.isArray(metadata) ||
+    !PLUME_INTENT_KINDS.has(metadata.kind) ||
+    typeof metadata.groupId !== 'string' ||
+    !metadata.groupId
+  ) {
+    throw new TransactionIntentError('Invalid Plume transaction intent metadata.')
+  }
+  if (
+    typeof metadata.amountBaseUnits !== 'string' ||
+    !/^\d+$/.test(metadata.amountBaseUnits) ||
+    BigInt(metadata.amountBaseUnits) <= 0n
+  ) {
+    throw new TransactionIntentError('Invalid Plume transaction amount.')
+  }
+}
+
+// ttlMs is the longest a Plume intent can live (LOOP_PREVIEW_TTL_MS, the two-prompt case); each issue passes its own
+// expiresAt (45 s for one prompt, LOOP_SIGNING_WINDOW_MS, D10), which can only shorten it.
+export function createPlumeIntentStore(options = {}) {
+  const store = createSwapIntentStore({ ...options, messageMatcher: messageMatchesWithLighthouse })
+  return {
+    issue(input = {}) {
+      validatePlumeMetadata(input.metadata)
+      return store.issue(input)
+    },
+    assertAndConsume(id, wallet, messageBytes) {
+      const intent = store.assertAndConsume(id, wallet, messageBytes)
+      validatePlumeMetadata(intent.metadata)
+      return intent
+    },
+    discard(id) {
+      return store.discard(id)
+    },
+    // The intent's metadata, without consuming it (the step check runs before the relay).
+    peek(id) {
+      return store.peek(id)
     },
     size() {
       return store.size()

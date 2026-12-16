@@ -27,7 +27,7 @@ export class SendOutcomeUnknownError extends Error {
   }
 }
 
-function signedTransactionSignature(tx, wallet) {
+export function signedTransactionSignature(tx, wallet) {
   let decoded
   try {
     decoded = getTransactionDecoder().decode(Uint8Array.from(Buffer.from(tx, 'base64')))

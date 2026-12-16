@@ -1125,9 +1125,13 @@ export async function buildAtomicMultiplyFullCloseApplication({
 }
 
 export function verifyAtomicLoopFeeDeltas(feeEvents, tokenDeltas) {
-  // No Nysa fee: no fee events, so there is no fee account delta to check.
-  if (!FEE_BPS && Array.isArray(feeEvents) && !feeEvents.length && Array.isArray(tokenDeltas) && !tokenDeltas.length)
-    return
+  return verifyFeeAccountDeltas(feeEvents, tokenDeltas, { bps: FEE_BPS })
+}
+
+// The fee-account check for any fee at `bps` (the loop's NYSA_FEE_BPS, or Plume's PLUME_FEE_BPS in Get nOPAL).
+export function verifyFeeAccountDeltas(feeEvents, tokenDeltas, { bps }) {
+  // No fee: no fee events, so there is no fee account delta to check.
+  if (!bps && Array.isArray(feeEvents) && !feeEvents.length && Array.isArray(tokenDeltas) && !tokenDeltas.length) return
   if (!Array.isArray(feeEvents) || !feeEvents.length || !Array.isArray(tokenDeltas)) {
     throw new LoopPreviewError('Atomic loop fee balance deltas are unavailable.')
   }
@@ -1138,7 +1142,7 @@ export function verifyAtomicLoopFeeDeltas(feeEvents, tokenDeltas) {
       typeof fee?.account !== 'string' ||
       typeof fee.mint !== 'string' ||
       !/^[1-9]\d*$/.test(String(fee.amountBaseUnits)) ||
-      fee.bps !== FEE_BPS
+      fee.bps !== bps
     ) {
       throw new LoopPreviewError('Atomic loop contains an invalid router fee event.')
     }

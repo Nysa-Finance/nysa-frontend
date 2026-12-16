@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { LIVE, MARKETS, TOKENS } from '../shared/config.js'
-import { evaluateLoopActionReadiness, evaluateLoopStrategy } from './strategy.js'
+import {
+  allocationExists,
+  evaluateLoopActionReadiness,
+  evaluateLoopStrategy,
+  LOOP_ALLOWED_MARKET_IDS,
+} from './strategy.js'
 
 const now = Date.parse('2026-11-05T12:00:00.000Z')
 const market = {
@@ -153,5 +158,114 @@ const unknownCarry = evaluateLoopStrategy({
 })
 assert.ok(unknownCarry.unavailableReasons.some((x) => x.code === 'carry-unavailable'))
 assert.equal(unknownCarry.carry.estimatedCarryPct, null)
+
+// nOPAL (sol-nopal-usdc) is a plume-rounds loop: no atomic route, so no Jupiter provider, no fork check. Its carry is
+// nOPAL's own yield (passed as nativeApy: NOPAL_APY or a measured price rise) on top of the USDC borrow rate.
+const nopalMarket = MARKETS.find((m) => m.id === 'sol-nopal-usdc')
+const nopalReserves = {
+  'svm-nopal': { price: 1.12, supplyAPR: 0, nativeApy: 10, oracleTs: now / 1000, maxAge: 60 },
+  'svm-usdc': { price: 1, borrowAPR: 3, oracleTs: now / 1000, maxAge: 60 },
+}
+const nopalReady = {
+  marketId: 'sol-nopal-usdc',
+  market: nopalMarket,
+  allowedMarketIds: LOOP_ALLOWED_MARKET_IDS,
+  vaults: {},
+  reserves: nopalReserves,
+  snapshotUpdatedAt: now,
+  providerConfigured: false,
+  productionProviderConfigured: false,
+  treasuryConfigured: true,
+  riskApproval: { owner: 'LOOP_WALLETS private beta', approvedAt: '1970-01-01T00:00:00.000Z' },
+  feasibilityPassed: false,
+  leverage: 2,
+  now,
+}
+const nopal = evaluateLoopStrategy(nopalReady)
+assert.equal(nopal.carry.estimatedCarryPct, '17', 'nOPAL carry = (0% Kamino + 10% nOPAL yield) at 2x less 3% borrow')
+assert.equal(nopal.carry.assumptions.collateralNativeApyPct, 10)
+// The strategy reports nOPAL's rounds as available (MUST-FIX 4): no atomic gate applies and no rounds reason is left.
+assert.equal(nopal.enabled, true, 'a plume-rounds loop is openable in rounds, behind its Plume gates')
+assert.deepEqual(
+  nopal.unavailableReasons,
+  [],
+  'no atomic gates (provider, fork check, allocation) and no rounds reason',
+)
+assert.equal(
+  evaluateLoopActionReadiness({
+    action: 'loop-open',
+    strategy: nopal,
+    routeReadiness: { executionEnabled: true, unavailableReasons: [] },
+    builderAvailable: true,
+    previewAcknowledgementValid: true,
+    execution: 'plume-rounds',
+  }).executionEnabled,
+  false,
+  'opening nOPAL is refused even with a passing route and an acknowledged preview',
+)
+const nopalClose = evaluateLoopActionReadiness({
+  action: 'loop-close',
+  routeReadiness: { executionEnabled: true, unavailableReasons: [] },
+  positionId: `multiply:${'a'.repeat(64)}`,
+  positionVerified: true,
+  builderAvailable: true,
+  execution: 'plume-rounds',
+})
+assert.equal(nopalClose.executionEnabled, false, 'closing nOPAL is disabled until its rounds exist')
+assert.deepEqual(
+  nopalClose.unavailableReasons.map((item) => [item.code, item.message]),
+  [['loop-execution-rounds', 'Closes from balance or in rounds; the atomic close is not available']],
+)
+const otherClose = evaluateLoopActionReadiness({
+  action: 'loop-close',
+  routeReadiness: { executionEnabled: true, unavailableReasons: [] },
+  positionId: `multiply:${'a'.repeat(64)}`,
+  positionVerified: true,
+  builderAvailable: true,
+})
+assert.ok(
+  !otherClose.unavailableReasons.some((item) => item.code === 'loop-execution-rounds'),
+  'atomic loops keep their own close readiness',
+)
+
+// The vault's nOPAL allocation (Plume Vaults Market, USDC reserve, nOPAL collateral) is what the allocation gate reads.
+const plumeAllocation = {
+  rwa: {
+    allocations: [
+      {
+        market: nopalMarket.kaminoMarket,
+        reserve: nopalMarket.reserves['svm-usdc'],
+        collateral: ['svm-nopal'],
+        invested: 193671.5,
+      },
+    ],
+  },
+}
+const nopalCollateral = TOKENS['svm-nopal']
+const usdcLiability = TOKENS['svm-usdc']
+assert.equal(
+  allocationExists(plumeAllocation, nopalMarket, nopalCollateral, usdcLiability),
+  true,
+  'allocationExists finds the nOPAL pair in the Plume Vaults Market',
+)
+assert.equal(
+  allocationExists(
+    { rwa: { allocations: [{ ...plumeAllocation.rwa.allocations[0], invested: 0 }] } },
+    nopalMarket,
+    nopalCollateral,
+    usdcLiability,
+  ),
+  false,
+  'an empty allocation does not count',
+)
+
+// Who sees the nOPAL loop: LOOP_WALLETS only, even with LOOP_ENABLED on. routes/loop.js reads the list at import.
+const BETA_WALLET = 'So11111111111111111111111111111111111111112'
+const OTHER_WALLET = '11111111111111111111111111111111'
+process.env.LOOP_WALLETS = BETA_WALLET
+const { loopOpenTo } = await import('./routes/loop.js')
+assert.equal(loopOpenTo(BETA_WALLET, 'sol-nopal-usdc'), true, 'a LOOP_WALLETS wallet sees the nOPAL loop')
+assert.equal(loopOpenTo(OTHER_WALLET, 'sol-nopal-usdc'), false, 'another wallet does not, even with LOOP_ENABLED')
+assert.equal(loopOpenTo(OTHER_WALLET, 'sol-usdy-usdc'), true, 'released loops are still open to everyone')
 
 console.log('strategy ok')

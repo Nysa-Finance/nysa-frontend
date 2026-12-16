@@ -133,6 +133,24 @@ export function signUrl(txBase64) {
   return `${w.base}/signTransaction?${q}`
 }
 
+// Phantom and Solflare sign every transaction in one approval. The wallet returns them signed and does not send them.
+export function signAllTransactionsUrl(txsBase64) {
+  const s = load()
+  if (!s?.session) throw new Error('The wallet session expired, connect again')
+  const w = walletOf(s.wallet)
+  const { nonce, payload } = encrypt(
+    { transactions: txsBase64.map((t) => b58(fromBase64(t))), session: s.session },
+    fromB58(s.shared),
+  )
+  const q = new URLSearchParams({
+    dapp_encryption_public_key: b58(nacl.box.keyPair.fromSecretKey(fromB58(s.secret)).publicKey),
+    nonce,
+    redirect_link: redirectLink('sign-all'),
+    payload,
+  })
+  return `${w.base}/signAllTransactions?${q}`
+}
+
 export function readDeeplinkReturn() {
   const params = new URLSearchParams(location.search)
   const action = params.get(MARK)
@@ -157,6 +175,12 @@ export function readDeeplinkReturn() {
       if (!s?.shared) throw new Error('The wallet session expired, connect again')
       const { transaction } = decrypt(params.get('data'), params.get('nonce'), fromB58(s.shared))
       return { action, signed: toBase64(fromB58(transaction)) }
+    }
+    if (action === 'sign-all') {
+      if (!s?.shared) throw new Error('The wallet session expired, connect again')
+      const { transactions } = decrypt(params.get('data'), params.get('nonce'), fromB58(s.shared))
+      if (!Array.isArray(transactions) || !transactions.length) throw new Error('The wallet returned no transactions')
+      return { action, signedAll: transactions.map((t) => toBase64(fromB58(t))) }
     }
   } catch (e) {
     return { action, error: e.message }

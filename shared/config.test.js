@@ -1,7 +1,8 @@
 // Checks every market entry in config.js, so a mistake in a new market fails here and not in production.
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { LIVE, LOOPS, MARKETS, OTHER_MARKETS, TOKENS, VAULTS, loopMarket, tokensOf } from './config.js'
+import * as config from './config.js'
+import { LIVE, LOOPS, MARKETS, TOKENS, VAULTS, loopById, loopMarket, tokensOf } from './config.js'
 
 const unique = (list, what) => assert.equal(new Set(list).size, list.length, `duplicate ${what}`)
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
@@ -52,8 +53,8 @@ for (const m of LIVE) {
   }
 }
 unique(
-  [...MARKETS, ...OTHER_MARKETS].map((m) => m.kaminoMarket),
-  'Kamino market (a market is either ours, loop-only or other)',
+  MARKETS.map((m) => m.kaminoMarket),
+  'Kamino market (a market is either ours or loop-only)',
 )
 unique(
   MARKETS.map((m) => m.id),
@@ -76,17 +77,36 @@ for (const l of LOOPS) {
       m.pairs.some((p) => p.collateral === l.collateral && p.liability === l.debt),
     `loop ${l.id}: ${m.id} has no ${l.collateral}/${l.debt} pair`,
   )
-  assert.match(l.lookupTable, ADDRESS, `loop ${l.id} lookupTable (scripts/create-loop-lut.js)`)
+  if (l.execution === 'plume-rounds') assert.equal(l.lookupTable, undefined, `loop ${l.id} has no atomic route`)
+  else assert.match(l.lookupTable, ADDRESS, `loop ${l.id} lookupTable (scripts/create-loop-lut.js)`)
   assert.ok(
     l.maxLeverage > 1 && l.maxLeverage < 100 / (100 - m.pairs.find((p) => p.collateral === l.collateral).maxLtv),
     `loop ${l.id}: maxLeverage must be under the market's LTV limit`,
   )
 }
-for (const m of OTHER_MARKETS) {
-  assert.match(m.kaminoMarket, ADDRESS, `${m.name} kaminoMarket`)
-  assert.ok(
-    m.name && m.collateral.length && m.collateral.every((id) => TOKENS[id]),
-    `${m.name} needs a name and collateral listed in TOKENS`,
-  )
-}
+// nOPAL: Plume's Vaults Market is loop-only (not curated), its Multiply loop runs in rounds through Plume (FR-01).
+assert.deepEqual(
+  Object.keys(config).filter((key) => key.startsWith('OTHER_')),
+  [],
+  'no OTHER_ export is left: loop-only markets hold the Plume Vaults Market',
+)
+const nopal = loopById('nopal')
+assert.deepEqual(
+  [nopal.market, nopal.collateral, nopal.debt, nopal.maxLeverage, nopal.betaOnly, nopal.execution],
+  ['sol-nopal-usdc', 'svm-nopal', 'svm-usdc', 3, true, 'plume-rounds'],
+  'nOPAL loop shape',
+)
+assert.ok(
+  MARKETS.some((m) => m.id === 'sol-nopal-usdc') && !LIVE.some((m) => m.id === 'sol-nopal-usdc'),
+  'the Plume Vaults Market is in MARKETS (loop-only), not LIVE',
+)
+const plumeMarket = loopMarket(nopal)
+assert.equal(plumeMarket.kaminoMarket, 'HMNm3ZrAvG4zKVv5zpMDA6DKduc612156RUsdAAZf4TC')
+assert.equal(plumeMarket.name, 'Plume Vaults Market')
+assert.deepEqual(plumeMarket.collateral, ['svm-nopal'], 'the vault exposure names nOPAL as collateral')
+assert.deepEqual(
+  plumeMarket.pairs.map((p) => [p.maxLtv, p.liqLtv]),
+  [[75, 85]],
+  'the reserve limits Kamino publishes (75% max LTV, 85% liquidation)',
+)
 console.log('config ok:', LIVE.length, 'market(s),', VAULTS.length, 'vault(s)')

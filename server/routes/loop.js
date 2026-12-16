@@ -6,11 +6,22 @@ import { PROGRAM_ID as KAMINO_LENDING_PROGRAM_ID } from '@kamino-finance/klend-s
 import { getSnapshot, refreshMarketForExecution } from '../market.js'
 import { getAccount } from '../account.js'
 import { compileAtomicTransaction, sendSigned, UserError } from '../tx.js'
-import { read, HISTORY } from '../storage.js'
-import { priceApy } from '../../shared/finance.js'
 import { DEFAULT_LOOP_LIMITS } from '../../shared/loop-policy.js'
-import { LOOP_ENABLED, LOOPS, TOKENS, loopByMarket, loopMarket, marketById } from '../../shared/config.js'
-import { evaluateLoopActionReadiness, evaluateLoopStrategy, LOOP_ALLOWED_MARKET_IDS } from '../strategy.js'
+import {
+  envApy,
+  loopCapError,
+  loopCollateralPrice,
+  loopMaxFunding,
+  overLoopCap as overAmountCap,
+  readPriceYields,
+} from '../loop-limits.js'
+import { LOOP_ENABLED, LOOPS, TOKENS, loopByMarket, loopMarket } from '../../shared/config.js'
+import {
+  evaluateLoopActionReadiness,
+  evaluateLoopStrategy,
+  LOOP_ALLOWED_MARKET_IDS,
+  roundsOnlyReason,
+} from '../strategy.js'
 import {
   LoopPreviewError,
   LOOP_PREVIEW_TTL_MS,
@@ -50,7 +61,16 @@ import {
   validateSwapRouteForCurrentNetwork,
   verifyLocalForkRoute,
 } from '../execution-mode.js'
-import { blocked, geoBlocked, GEO_REFUSED, jsonBody, limited, send } from '../http.js'
+import {
+  blocked,
+  geoBlocked,
+  GEO_REFUSED,
+  jsonBody,
+  limited,
+  plumeGeoBlocked,
+  PLUME_GEO_REFUSED,
+  send,
+} from '../http.js'
 
 export const LOOP_KINDS = new Set(['loop-open', 'loop-close', 'loop-setup'])
 
@@ -68,7 +88,7 @@ export const loopOn = LOOP_ENABLED || LOOP_WALLETS.size > 0
 // A betaOnly loop (config.js) stays with LOOP_WALLETS even once loops are released to everyone.
 export const loopOpenTo = (wallet, marketId) =>
   (LOOP_ENABLED && !loopByMarket(marketId)?.betaOnly) || LOOP_WALLETS.has(wallet)
-const LOOP_NOT_ENABLED = { error: 'Loop is not available for this wallet yet.' }
+export const LOOP_NOT_ENABLED = { error: 'Loop is not available for this wallet yet.' }
 // A loop runs under the private-beta approval (LOOP_WALLETS stand in for the risk owner and the fork-verified gates)
 // while loops are off, and always for a betaOnly loop (oTFY). A loop released to everyone (LOOP_ENABLED) runs under
 // the named risk approval instead: NYSA_LOOP_RISK_OWNER and NYSA_LOOP_RISK_APPROVED_AT, which also stand for its
@@ -78,36 +98,29 @@ const releaseApproved = () =>
   !!process.env.NYSA_LOOP_RISK_OWNER?.trim() &&
   Number.isFinite(Date.parse(process.env.NYSA_LOOP_RISK_APPROVED_AT ?? ''))
 const loopGatesPassed = (marketId) => loopUnderBeta(marketId) || (LOOP_ENABLED && releaseApproved())
-const LOOP_MAX_FUNDING = Number(process.env.LOOP_MAX_FUNDING) > 0 ? Number(process.env.LOOP_MAX_FUNDING) : null
-// Loops are funded in their collateral, so the cap is its dollar value at the market's oracle price.
-const overLoopCap = (amount, marketId) => {
-  if (LOOP_MAX_FUNDING == null) return false
-  const collateral = loopByMarket(marketId).collateral
-  const price = Number(getSnapshot()?.reserves?.[marketId]?.[collateral]?.price) || TOKENS[collateral].price
-  return Number(amount) * price > LOOP_MAX_FUNDING
-}
+const LOOP_MAX_FUNDING = loopMaxFunding(process.env)
+// Loops are funded in their collateral, so the cap is its dollar value at the market's oracle price (loop-limits.js).
+const overLoopCap = (amount, marketId) =>
+  LOOP_MAX_FUNDING != null &&
+  overAmountCap({
+    amount,
+    price: loopCollateralPrice(marketId, loopByMarket(marketId).collateral, getSnapshot()),
+    maxFunding: LOOP_MAX_FUNDING,
+  })
 // A loop is funded in its collateral, so an amount may carry up to that token's decimals (oTFY has 9), as the panel
 // lets you type and as Jupiter truncates: more would not fit in base units.
 const loopAmountValid = (amount, marketId) =>
   typeof amount === 'string' &&
   new RegExp(`^\\d+(?:\\.\\d{1,${TOKENS[loopByMarket(marketId).collateral].decimals}})?$`).test(amount)
-const LOOP_CAP_ERROR = () => `Loops are capped at $${LOOP_MAX_FUNDING} during the beta.`
+const LOOP_CAP_ERROR = () => loopCapError(LOOP_MAX_FUNDING)
 
 // A `priceYield` collateral (USDY) earns through its price, not Kamino's supply APR, so the loop's carry adds it: the
 // annualized rise of the oracle price the snapshot records. Until a week of prices exists, <TOKEN>_APY (e.g. USDY_APY,
-// the issuer's published rate) if set; otherwise it is left out of the carry.
-const envApy = (loop) => {
-  const value = process.env[`${TOKENS[loop.collateral].name.toUpperCase()}_APY`]
-  return value && Number.isFinite(Number(value)) ? { apy: Number(value), source: 'env' } : null
-}
+// the issuer's published rate) if set; otherwise it is left out of the carry. The rules are in loop-limits.js.
 const priceYields = new Map(LOOPS.filter((loop) => loop.priceYield).map((loop) => [loop.market, envApy(loop)]))
 async function loadPriceYields() {
   try {
-    const history = JSON.parse((await read(HISTORY)) ?? '{}')
-    for (const loop of LOOPS.filter((item) => item.priceYield)) {
-      const measured = priceApy(history.tokens?.[loopMarket(loop).reserves[loop.collateral]]?.points ?? [])
-      priceYields.set(loop.market, measured != null ? { apy: measured, source: 'price' } : envApy(loop))
-    }
+    for (const [market, yieldInfo] of await readPriceYields(LOOPS)) priceYields.set(market, yieldInfo)
   } catch (error) {
     console.warn('[loop] price yield unavailable', error?.message)
   }
@@ -208,6 +221,7 @@ function currentLoopActionReadiness(body, { previewAcknowledgementValid = false,
     positionVerified,
     builderAvailable: true,
     previewAcknowledgementValid,
+    execution: loopByMarket(body.market)?.execution ?? 'atomic',
   })
 }
 
@@ -318,9 +332,21 @@ const loopExecution = createLoopExecutionService({
   onBuild: (wallet) => noteBuilt(wallet),
 })
 
+// Where a loop's own preview is refused by country. A plume-rounds loop follows Plume's list; the others follow the
+// market's geoBlocked flag. Repaying and withdrawing never reach here.
+export function loopGeoRefusal(loop, req) {
+  if (loop.execution === 'plume-rounds') return plumeGeoBlocked(req) ? PLUME_GEO_REFUSED : null
+  return loopMarket(loop)?.geoBlocked && geoBlocked(req) ? GEO_REFUSED : null
+}
+
 // The loop part of POST /api/tx (lending.js): its own validation, then the build. Returns true once it has answered.
 export function loopTxRefused(res, b) {
   if (!loopOpenTo(b.wallet, b.market)) return (send(res, 403, LOOP_NOT_ENABLED), true)
+  if ((b.kind === 'loop-open' || b.kind === 'loop-close') && loopByMarket(b.market)?.execution === 'plume-rounds') {
+    // Before any quote or build: this loop has no atomic route; its open and close run in rounds through Plume (nopal-loop).
+    const reason = roundsOnlyReason(b.kind)
+    return (send(res, 409, { error: reason.message, unavailableReasons: [reason] }), true)
+  }
   if (localForkDappEnabled && !isLocalWallet(b.wallet)) {
     send(res, 503, {
       error: 'Only generated LOCAL_FORK_ACCOUNT_n wallets can execute on the local Surfpool Dapp profile.',
@@ -374,19 +400,28 @@ export const loopRoutes = [
     /^\/api\/loop-strategies$/,
     (req, res) => {
       const snapshot = getSnapshot()
-      const strategies = LOOPS.map(({ market }) => {
+      const strategies = LOOPS.map((loop) => {
+        const { market } = loop
+        const execution = loop.execution ?? 'atomic'
         const strategy = loopStrategyForAction(snapshot, market)
         const routeReadiness = currentLoopRouteReadiness(market)
         return {
           ...strategy,
+          execution,
           actions: {
             open: evaluateLoopActionReadiness({
               action: 'loop-open',
               strategy,
               routeReadiness,
               builderAvailable: true,
+              execution,
             }),
-            fullClose: evaluateLoopActionReadiness({ action: 'loop-close', routeReadiness, builderAvailable: true }),
+            fullClose: evaluateLoopActionReadiness({
+              action: 'loop-close',
+              routeReadiness,
+              builderAvailable: true,
+              execution,
+            }),
           },
         }
       })
@@ -425,7 +460,8 @@ export const loopRoutes = [
       if (!loopByMarket(body.marketId)) throw new UserError('Unknown loop strategy')
       if (body.wallet != null && !isAddress(String(body.wallet))) throw new UserError('Invalid wallet address')
       if (!loopOpenTo(body.wallet, body.marketId)) return send(res, 403, LOOP_NOT_ENABLED)
-      if (marketById(body.marketId)?.geoBlocked && geoBlocked(req)) return send(res, 403, GEO_REFUSED)
+      const geoRefused = loopGeoRefusal(loopByMarket(body.marketId), req)
+      if (geoRefused) return send(res, 403, geoRefused)
       if (overLoopCap(body.fundingAmount, body.marketId)) throw new UserError(LOOP_CAP_ERROR())
       if (!loopAmountValid(body.fundingAmount, body.marketId)) throw new UserError('Invalid funding amount')
       const fundingAmount = Number(body.fundingAmount)
@@ -436,6 +472,24 @@ export const loopRoutes = [
         throw new UserError('Funding amount or leverage is outside the preview range')
       const snapshot = getSnapshot()
       const strategy = loopStrategyForAction(snapshot, body.marketId, leverage)
+      if (loopByMarket(body.marketId).execution === 'plume-rounds') {
+        // No atomic quote exists for this loop, so nothing is quoted or built: the strategy (carry, caps) and its reason.
+        return send(res, 200, {
+          ...strategy,
+          execution: 'plume-rounds',
+          available: false,
+          readOnly: true,
+          executionEnabled: false,
+          actionReadiness: evaluateLoopActionReadiness({
+            action: 'loop-open',
+            strategy,
+            builderAvailable: true,
+            execution: 'plume-rounds',
+          }),
+          strategyId: body.marketId,
+          executionMode: executionMode,
+        })
+      }
       const previewId = randomUUID()
       let applicationContext = null
       try {

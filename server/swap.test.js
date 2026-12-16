@@ -503,4 +503,43 @@ await assert.rejects(
 )
 assert.equal(saturationFetcherCalled, false)
 
+// USDC↔nOPAL (GAP-N04): the Plume Vaults Market is loop-only, so the pair is admitted, but no reviewed DEX carries it:
+// a route through Meteora DLMM (not in ROUTE_PROGRAM_IDS_BY_LABEL) is not executable, so no such swap can be built.
+const nopalMint = TOKENS['svm-nopal'].mint
+const meteoraNopalRoute = await buildSwap({
+  inputMint,
+  outputMint: nopalMint,
+  inputAmountBaseUnits: '100000000',
+  wallet,
+  feeAccount,
+  feeAccountMint: inputMint,
+  providerApiKey: 'test-key',
+  fetcher: async () => ({
+    ok: true,
+    status: 200,
+    json: async () =>
+      buildResponse({
+        overrides: {
+          outputMint: nopalMint,
+          routePlan: [
+            {
+              swapInfo: {
+                label: 'Meteora DLMM',
+                ammKey: wallet,
+                inputMint,
+                outputMint: nopalMint,
+                inAmount: '99900000',
+                outAmount: '90000000',
+              },
+            },
+          ],
+        },
+      }),
+  }),
+  approvedPrograms,
+  now: () => 1_800_000_000_000,
+})
+assert.equal(meteoraNopalRoute.executable, false, 'a USDC↔nOPAL route through Meteora DLMM is never executable')
+assert.ok(meteoraNopalRoute.programPolicy.unreviewed.some((x) => x.routeLabel === 'Meteora DLMM'))
+
 console.log('swap adapter ok')

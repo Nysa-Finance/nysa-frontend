@@ -15,6 +15,7 @@ import { closeStreams, publicRoutes } from './routes/public.js'
 import { currentSwapReadiness, swapRoutes } from './routes/swap.js'
 import { loopOn, loopRoutes } from './routes/loop.js'
 import { lendingRoutes } from './routes/lending.js'
+import { plumeRoutes } from './routes/plume.js'
 
 if (!RPC_URL) {
   console.error('SOLANA_RPC is not set (see .env.example)')
@@ -37,7 +38,7 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 }
 
-const routes = [...publicRoutes, ...lendingRoutes, ...swapRoutes, ...loopRoutes]
+const routes = [...publicRoutes, ...lendingRoutes, ...swapRoutes, ...loopRoutes, ...plumeRoutes]
 
 // Client-side routes of the SPA (keep in sync with src/main.js). '/', '/lend' and '/market/:id' are old links it redirects.
 const APP_ROUTES = new Set([

@@ -734,6 +734,38 @@ assert.throws(
   /fee account balance delta/i,
 )
 
+// Get nOPAL's fee check takes the fee's own bps (PLUME_FEE_BPS), not the loop's NYSA_FEE_BPS.
+assert.equal(typeof loop.verifyFeeAccountDeltas, 'function')
+assert.deepEqual(
+  loop.verifyFeeAccountDeltas(
+    [{ account: 'fee-usdc', mint: usdy, amountBaseUnits: '1000000', bps: 10 }],
+    [{ account: 'fee-usdc', mint: usdy, deltaBaseUnits: '1000000' }],
+    { bps: 10 },
+  ),
+  [{ account: 'fee-usdc', mint: usdy, deltaBaseUnits: '1000000' }],
+)
+assert.throws(
+  () =>
+    loop.verifyFeeAccountDeltas(
+      [{ account: 'fee-usdc', mint: usdy, amountBaseUnits: '1000000', bps: 5 }],
+      [{ account: 'fee-usdc', mint: usdy, deltaBaseUnits: '1000000' }],
+      { bps: 10 },
+    ),
+  /router fee/i,
+  'a fee event at another bps is refused',
+)
+assert.throws(
+  () =>
+    loop.verifyFeeAccountDeltas(
+      [{ account: 'fee-usdc', mint: usdy, amountBaseUnits: '1000000', bps: 10 }],
+      [{ account: 'fee-usdc', mint: usdy, deltaBaseUnits: '999000' }],
+      { bps: 10 },
+    ),
+  /fee account balance delta/i,
+)
+assert.deepEqual(loop.verifyFeeAccountDeltas([], [], { bps: 0 }), undefined, 'no fee at 0 bps and no events passes')
+assert.throws(() => loop.verifyFeeAccountDeltas([], [], { bps: 10 }), /balance deltas are unavailable/)
+
 assert.equal(typeof loop.buildAtomicMultiplyOpenApplication, 'function')
 assert.equal(typeof loop.buildAtomicMultiplyFullCloseApplication, 'function')
 const routeFixture = (inputMint, outputMint, feeAccount) => ({

@@ -19,6 +19,12 @@ services:
       USDY_APY: ${USDY_APY:-} # Ondo's rate, used until a week of USDY prices is recorded
       SUSDAI_APY: ${SUSDAI_APY:-} # USD.AI's rate, used until a week of sUSDai prices is recorded
       OTFY_APY: ${OTFY_APY:-} # oTFY's rate, used until a week of oTFY prices is recorded
+      NOPAL_APY: ${NOPAL_APY:-} # nOPAL's rate, used until a week of nOPAL prices is recorded; empty = carry-unavailable refusal
+      PLUME_FEE_BPS: ${PLUME_FEE_BPS:-10} # Nysa's fee on Get nOPAL, in bps (integer 0-100)
+      PLUME_NEST_API: ${PLUME_NEST_API:-} # Plume's Nest API base URL (server-side); empty = Plume features off
+      NOPAL_LOOP_MAX_DEBT: ${NOPAL_LOOP_MAX_DEBT:-100000} # total USDC debt of all nOPAL loops opened through Nysa
+      NOPAL_MIN_ROUND_USDC: ${NOPAL_MIN_ROUND_USDC:-5} # smallest USDC borrow of a nOPAL round: Solana fees / 10 bps Nysa fee, 5 up to SOL ~$57.1 (not Plume's minimums)
+      NOPAL_UNWIND_MAX_LTV: ${NOPAL_UNWIND_MAX_LTV:-72} # highest LTV (percent, above 0, below 75) a withdrawal in an nOPAL unwind may leave
       NYSA_LOOP_RISK_OWNER: ${NYSA_LOOP_RISK_OWNER:-} # sign-off required to release the loop to everyone
       NYSA_LOOP_RISK_APPROVED_AT: ${NYSA_LOOP_RISK_APPROVED_AT:-}
     volumes:

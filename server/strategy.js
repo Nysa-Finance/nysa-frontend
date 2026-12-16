@@ -10,6 +10,15 @@ const SNAPSHOT_MAX_AGE_MS = 60_000
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value)
 const reason = (code, message) => ({ code, message })
+// nOPAL has no atomic route (no DEX liquidity on Solana): it opens and closes in rounds through Plume instead, so the
+// atomic open and close are refused with this reason (strategy, readiness and routes/loop.js share it).
+export const roundsOnlyReason = (action) =>
+  reason(
+    'loop-execution-rounds',
+    action === 'loop-close'
+      ? 'Closes from balance or in rounds; the atomic close is not available'
+      : 'Opens in rounds; use Start nOPAL rounds',
+  )
 const marketIsActive = (market) =>
   !!market && market.visible !== false && MARKETS.some((candidate) => candidate.id === market.id)
 
@@ -22,13 +31,16 @@ export function evaluateLoopActionReadiness({
   positionVerified = false,
   builderAvailable = false,
   previewAcknowledgementValid = false,
+  execution = 'atomic',
 } = {}) {
   const unavailableReasons = []
   if (!['loop-open', 'loop-close'].includes(action)) {
     unavailableReasons.push(reason('unsupported-loop-action', 'This loop action is not supported.'))
     return { executionEnabled: false, unavailableReasons }
   }
-  if (!routeReadiness?.executionEnabled) {
+  // The swap route, its fork proof and the atomic builder are gates of an atomic loop only (a plume-rounds loop has none).
+  const atomic = execution !== 'plume-rounds'
+  if (atomic && !routeReadiness?.executionEnabled) {
     const routeReasons = routeReadiness?.unavailableReasons
     unavailableReasons.push(
       ...(Array.isArray(routeReasons) && routeReasons.length
@@ -66,7 +78,9 @@ export function evaluateLoopActionReadiness({
       )
     }
   }
-  if (!builderAvailable)
+  if (execution === 'plume-rounds' && !unavailableReasons.some((item) => item.code === 'loop-execution-rounds'))
+    unavailableReasons.push(roundsOnlyReason(action))
+  if (atomic && !builderAvailable)
     unavailableReasons.push(
       reason(
         'atomic-loop-builder-unavailable',
@@ -76,7 +90,7 @@ export function evaluateLoopActionReadiness({
   return { executionEnabled: unavailableReasons.length === 0, unavailableReasons }
 }
 
-function allocationExists(vaults, market, collateral, liability) {
+export function allocationExists(vaults, market, collateral, liability) {
   return Object.values(vaults ?? {}).some((vault) =>
     (vault?.allocations ?? []).some(
       (allocation) =>
@@ -91,7 +105,7 @@ function allocationExists(vaults, market, collateral, liability) {
   )
 }
 
-function carryStatus(reserves, pair, leverage, marketId, snapshotUpdatedAt) {
+export function carryStatus(reserves, pair, leverage, marketId, snapshotUpdatedAt) {
   const collateral = reserves?.[pair.collateral]
   const liability = reserves?.[pair.liability]
   const supplyAprPct = collateral?.supplyAPR
@@ -163,6 +177,8 @@ export function evaluateLoopStrategy({
     )
     const collateral = pair ? TOKENS[pair.collateral] : null
     const liability = pair ? TOKENS[pair.liability] : null
+    // An atomic loop needs a Jupiter route and a passed local-fork check; a plume-rounds loop has neither.
+    const atomic = loop?.execution !== 'plume-rounds'
     if (
       !pair ||
       !collateral ||
@@ -179,9 +195,9 @@ export function evaluateLoopStrategy({
     if (!finite(snapshotUpdatedAt) || snapshotUpdatedAt <= 0 || now - snapshotUpdatedAt > SNAPSHOT_MAX_AGE_MS) {
       unavailableReasons.push(reason('market-data-stale', 'Fresh market data is unavailable.'))
     }
-    if (!providerConfigured)
+    if (atomic && !providerConfigured)
       unavailableReasons.push(reason('provider-not-configured', 'A server-side swap provider is not configured.'))
-    if (!productionProviderConfigured)
+    if (atomic && !productionProviderConfigured)
       unavailableReasons.push(
         reason(
           'production-provider-key-missing',
@@ -199,13 +215,15 @@ export function evaluateLoopStrategy({
     ) {
       unavailableReasons.push(reason('risk-approval-missing', 'A named Nysa risk owner has not approved this market.'))
     }
-    if (!feasibilityPassed)
+    if (atomic && !feasibilityPassed)
       unavailableReasons.push(
         reason(
           'atomic-feasibility-unverified',
           'Atomic route and flash-loan feasibility has not passed a local mainnet-fork check.',
         ),
       )
+    // A plume-rounds loop opens in rounds through Plume: its Plume gates (geo, Nest, fee config, the preview's own checks)
+    // decide, not this reason. The atomic open is still refused by evaluateLoopActionReadiness and routes/loop.js (409).
     if (pair) {
       const carry = carryStatus(reserves, pair, leverage, marketId, snapshotUpdatedAt)
       if (carry.estimatedCarryPct === null)

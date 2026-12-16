@@ -116,6 +116,8 @@ export const LIVE = [
 // Adding a loop: its market in LIVE, or in LOOP_ONLY_MARKETS when Nysa doesn't curate it (the server reads its reserves), the tokens in TOKENS, a frozen lookup table from
 // scripts/create-loop-lut.js (without it an open is over Solana's transaction size limit), then the mainnet-fork
 // check of open and close. A route through a DEX not in server/program-policy.js is refused.
+// `execution: 'plume-rounds'` marks a loop with no atomic route (nOPAL): it levers and unwinds in rounds through
+// Plume's mint and redeem, so it has no lookup table and the atomic open and close are refused (server/routes/loop.js).
 // ponytail: one loop per market, the API names a loop by its market; key it by loop id when a market needs two.
 export const LOOPS = [
   {
@@ -155,6 +157,21 @@ export const LOOPS = [
     fullName: 'Obligate yield token',
     blurb: 'oTFY is a yield-bearing token issued by Obligate: its price rises as it earns.',
   },
+  {
+    id: 'nopal',
+    market: 'sol-nopal-usdc',
+    collateral: 'svm-nopal',
+    debt: 'svm-usdc',
+    maxLeverage: 3, // Kamino lends up to 75% LTV on nOPAL (4x); 3x keeps ≈ 21.6% of price drop before its 85% liquidation LTV
+    execution: 'plume-rounds', // no DEX route on Solana for nOPAL: opens and closes in rounds through Plume (docs/features/nopal-loop)
+    priceYield: true,
+    // Only LOOP_WALLETS see and open it, even once loops are released to everyone, and it needs no Nysa vault
+    // allocation in its market (server/strategy.js).
+    betaOnly: true,
+    fullName: 'Nest BlackOpal LiquidStone II',
+    blurb:
+      "nOPAL is the share token of Plume's Nest BlackOpal LiquidStone II vault: its price rises as the vault earns.",
+  },
 ]
 export const loopById = (id) => LOOPS.find((l) => l.id === id)
 export const loopByMarket = (marketId) => LOOPS.find((l) => l.market === marketId)
@@ -186,18 +203,25 @@ const LOOP_ONLY_MARKETS = [
     loans: ['svm-usdc'],
     pairs: [{ collateral: 'svm-otfy', liability: 'svm-usdc', maxLtv: 75, liqLtv: 80 }],
   },
+  {
+    // RWA Prime (the vault) lends into this market against nOPAL, so it is listed here for the vault's exposure too.
+    id: 'sol-nopal-usdc',
+    name: 'Plume Vaults Market',
+    kaminoMarket: 'HMNm3ZrAvG4zKVv5zpMDA6DKduc612156RUsdAAZf4TC',
+    // geoBlocked is not read for loop-only markets: loopGeoRefusal (server/routes/loop.js) enforces Plume's list
+    // (server/http.js PLUME_GEO_BLOCKED) on the loop, and repay and withdraw stay open.
+    geoBlocked: true,
+    reserves: {
+      'svm-nopal': 'nusghtnbEsKDW9xKfj2sUwHRrkkot9k8khtsVncQHsH',
+      'svm-usdc': '9dAj2Aq3e8K1GKP1a61smvSkMQs8haehzeLjHyvf1D3T',
+    },
+    collateral: ['svm-nopal'],
+    loans: ['svm-usdc'],
+    pairs: [{ collateral: 'svm-nopal', liability: 'svm-usdc', maxLtv: 75, liqLtv: 85 }],
+  },
 ]
 export const MARKETS = [...LIVE, ...LOOP_ONLY_MARKETS]
 export const loopMarket = (loop) => MARKETS.find((m) => m.id === loop.market)
-
-// Kamino markets a vault may allocate to that Nysa doesn't curate (no page here), for the vault's exposure.
-export const OTHER_MARKETS = [
-  {
-    kaminoMarket: 'HMNm3ZrAvG4zKVv5zpMDA6DKduc612156RUsdAAZf4TC',
-    name: 'Plume Vaults Market',
-    collateral: ['svm-nopal'],
-  },
-]
 
 // Name, token, allocations and exposure are read on-chain (server/vault.js).
 export const VAULTS = [

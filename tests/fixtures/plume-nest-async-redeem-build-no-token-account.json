@@ -1,0 +1,20 @@
+{
+  "capturedAt": "2026-12-15",
+  "source": "live Nest API, read-only quote or build",
+  "request": {
+    "method": "POST",
+    "path": "/solana/nest/async-redeem/request/build-tx",
+    "body": {
+      "nestVaultSlug": "nest-opal-vault",
+      "rawAmountNestToken": "1000000000",
+      "owner": "3tG74LhAWSWTcgsJH477HhdWpadBBPYGpxKF4ynBXjnR"
+    }
+  },
+  "httpStatus": 400,
+  "body": {
+    "error": "Owner 3tG74LhAWSWTcgsJH477HhdWpadBBPYGpxKF4ynBXjnR does not have a Nest token account for mint GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+    "code": "OWNER_TOKEN_ACCOUNT_NOT_FOUND",
+    "retryable": false,
+    "requestId": "cmxp0vljy1owf0ms6ejnrabdo"
+  }
+}

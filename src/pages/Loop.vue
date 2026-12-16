@@ -1,7 +1,16 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { sendLoopAction, sendLoopSetup, state, priceOf, useTx } from '../store.js'
+import {
+  loadNopalRounds,
+  runNopalStep,
+  sendLoopAction,
+  sendLoopSetup,
+  startNopalRounds,
+  state,
+  priceOf,
+  useTx,
+} from '../store.js'
 import { LOOP_ENABLED, LOOPS, loopById, loopByMarket, loopMarket, swapTokens, tok } from '../../shared/config.js'
 import { amt, pct, usd, num, cleanAmount, leverageText as lev } from '../../shared/format.js'
 import { floorTo } from '../../shared/finance.js'
@@ -11,6 +20,8 @@ import TokenIcon from '../components/TokenIcon.vue'
 import LoopTable from '../components/LoopTable.vue'
 import LoopPositionCard from '../components/LoopPositionCard.vue'
 import LoopEarnings from '../components/LoopEarnings.vue'
+import GetNopal from '../components/GetNopal.vue'
+import NopalRounds from '../components/NopalRounds.vue'
 import TxProgress from '../components/TxProgress.vue'
 import NotFound from './NotFound.vue'
 
@@ -38,6 +49,9 @@ const { tx, run, reset } = useTx()
 const acting = computed(() => tx.status === 'running')
 const carryAcknowledged = ref(false)
 const error = ref(null)
+// The outcome of a rounds start's first step and whether it is running (the rounds panel's buttons wait on it too).
+const roundsNote = ref(null)
+const startingRounds = ref(false)
 const previewError = ref(null)
 const quotedAt = ref(0)
 const clock = ref(Date.now())
@@ -47,6 +61,14 @@ const setupLoading = ref(false)
 const setupError = ref(null)
 const previewBinding = ref(null)
 let previewRequestSequence = 0
+// The nOPAL round plan (plume-rounds loops, POST /api/nopal-loop/preview): read-only, from the same inputs as the form.
+// It never sets the atomic preview above, so the open button stays disabled until rounds are enabled.
+const nopalPlan = ref(null)
+const nopalError = ref(null)
+const nopalLoading = ref(false)
+const nopalAcknowledged = ref(false)
+const nopalQuotedAt = ref(0)
+let nopalSequence = 0
 let setupStatusSequence = 0
 const tab = ref(route.query.position ? 'positions' : 'loops')
 watch(
@@ -68,6 +90,31 @@ const visibleLoops = computed(() => LOOPS.filter(offered))
 watch([asset, strategy], () => {
   if (asset.value && strategy.value && !loop.value.betaOnly && !allocated(loop.value)) router.replace({ name: 'loop' })
 })
+// A plume-rounds loop (nOPAL) has no atomic open or close yet: it opens in rounds through Plume (server/routes/loop.js).
+const roundsOnly = computed(() => loop.value.execution === 'plume-rounds')
+// A rounds loop starts from the nOPAL preview (nopalPlan): its plan is available, any carry acknowledgement is given,
+// Plume allows the wallet's country, and the wallet is a beta wallet (the server refuses the rest). MUST-FIX 4.
+const roundsCanStart = computed(
+  () =>
+    roundsOnly.value &&
+    !!nopalPlan.value?.available &&
+    (!nopalPlan.value?.carry?.requiresAcknowledgement || nopalAcknowledged.value) &&
+    !plumeBlocked.value &&
+    !!state.loopBeta &&
+    !!state.address,
+)
+// The close of a rounds loop, from the debt of its own position: a debt is repaid first, then nOPAL is withdrawn. The
+// position's debt, not the rounds record: the list page does not load that record (SHOULD-FIX 3).
+const roundsDebtOf = (position) => Number(position.liability?.amount ?? 0) > 0
+const roundsCloseLabelOf = (position) => (roundsDebtOf(position) ? 'Repay from balance' : 'Withdraw nOPAL')
+// The detail blurb's last clause: a rounds loop mints more through Plume in rounds, not in one transaction.
+const loopBuys = computed(() =>
+  roundsOnly.value
+    ? `, then mints more ${coll.value.name} through Plume in rounds.`
+    : ' to buy more, in one transaction.',
+)
+// Plume's country restriction, read before the user starts (AC-01.4); the server's list decides it (server/http.js).
+const plumeBlocked = ref(false)
 const executionMode = computed(() => preview.value?.executionMode ?? strategy.value?.executionMode ?? null)
 const localForkMode = computed(() => executionMode.value === 'surfpool-local')
 const fees = computed(() => preview.value?.fees ?? [])
@@ -137,6 +184,12 @@ function invalidatePreview() {
   carryAcknowledged.value = false
   loading.value = false
   previewError.value = null
+  nopalSequence++
+  nopalPlan.value = null
+  nopalError.value = null
+  nopalLoading.value = false
+  nopalAcknowledged.value = false
+  roundsNote.value = null
   scheduleQuote()
 }
 watch([fundingAmount, leverage, loop], invalidatePreview)
@@ -151,6 +204,16 @@ const ticker = setInterval(() => {
     clock.value - quotedAt.value > 15_000
   )
     runPreview()
+  // A rounds loop's plan refreshes on the same cadence (its preview is not the atomic one, so previewIsCurrent is false).
+  if (
+    asset.value &&
+    roundsOnly.value &&
+    nopalPlan.value &&
+    document.visibilityState === 'visible' &&
+    !nopalLoading.value &&
+    clock.value - nopalQuotedAt.value > 15_000
+  )
+    runNopalPreview()
 }, 1000)
 onBeforeUnmount(() => {
   clearInterval(ticker)
@@ -218,6 +281,7 @@ async function initializeKaminoMetadata() {
 }
 
 async function runPreview() {
+  if (roundsOnly.value) return runNopalPreview()
   if (!state.address || !(num(fundingAmount.value) > 0)) return
   const request = currentPreviewRequest()
   const requestId = ++previewRequestSequence
@@ -266,6 +330,49 @@ async function runPreview() {
   }
 }
 
+const nopalStillCurrent = (request, requestId) =>
+  loopPreviewRequestMatches({
+    request,
+    current: currentPreviewRequest(),
+    requestId,
+    currentRequestId: nopalSequence,
+  })
+
+// The round plan of an nOPAL loop. Answers with a plan for every case the server can plan (refusals included, e.g. the
+// carry or a cap); other errors carry only `error` (the Plume refusal text, a non-beta wallet, bad input).
+async function runNopalPreview() {
+  if (!state.address || !(num(fundingAmount.value) > 0)) return
+  const request = currentPreviewRequest()
+  const requestId = ++nopalSequence
+  nopalLoading.value = true
+  try {
+    const response = await fetch('/api/nopal-loop/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        wallet: request.wallet,
+        fundingAmount: request.fundingAmount,
+        leverage: request.leverage,
+      }),
+    })
+    const body = await response.json()
+    if (!response.ok && !body.refusals) throw new Error(body.error ?? 'Could not plan the rounds.')
+    if (!nopalStillCurrent(request, requestId)) return
+    // A refresh keeps the acknowledgement while the new plan still needs one.
+    nopalAcknowledged.value = nopalAcknowledged.value && body.carry?.requiresAcknowledgement === true
+    nopalPlan.value = body
+    nopalQuotedAt.value = Date.now()
+    nopalError.value = null
+  } catch (cause) {
+    if (nopalStillCurrent(request, requestId)) {
+      nopalPlan.value = null
+      nopalError.value = friendly(cause)
+    }
+  } finally {
+    if (requestId === nopalSequence) nopalLoading.value = false
+  }
+}
+
 // Server answers that only mean "time or prices moved": nothing was sent, so the action is rebuilt once with a fresh
 // quote and the wallet asked again. Anything else (a rejection in the wallet, a balance, a failed transaction) is shown.
 const MOVED = /intent|expired|preview|stale|changed after|authorization changed|quote|oracle|carry|simulation effects/i
@@ -307,6 +414,7 @@ async function loopAction(label, attempt) {
 
 // The build reuses the preview's swap quote, which must be seconds old: a fresh quote first, then the build at once.
 async function openLoop() {
+  if (roundsOnly.value) return roundsCanStart.value ? startRounds() : undefined
   if (!openReadiness.value?.executionEnabled) return
   const selectedLoop = loop.value
   const collToken = coll.value
@@ -344,7 +452,80 @@ async function openLoop() {
   router.push({ name: 'loop' })
 }
 
+// A rounds loop starts with the previewed plan: the server records it, and each prompt is then one step (US-05, D8). The
+// page stays on the rounds, and the first step opens at once (a lever step needs no confirm). Its outcome reads as the rounds
+// panel's Continue does (NopalRounds.vue act).
+async function startRounds() {
+  const request = currentPreviewRequest()
+  error.value = null
+  roundsNote.value = null
+  startingRounds.value = true
+  try {
+    await startNopalRounds({
+      fundingAmount: request.fundingAmount,
+      leverage: request.leverage,
+      acknowledged: nopalAcknowledged.value,
+    })
+    fundingAmount.value = ''
+    const result = await runNopalStep('lever')
+    if (result.status === 'failed') error.value = result.error ?? 'Round step failed on chain.'
+    else if (result.status === 'pending')
+      roundsNote.value = 'Round step sent. It is confirming on Solana; resume to check.'
+    else if (result.status === 'confirmed') roundsNote.value = 'Round step confirmed.'
+    else if (result.status === 'await-mint')
+      roundsNote.value = 'Waiting for Plume to deliver the nOPAL of the last round.'
+    else if (result.status === 'done') roundsNote.value = 'All rounds are in. Nothing more to sign.'
+  } catch (cause) {
+    error.value = cause?.message ?? 'The rounds could not start. Try again.'
+    loadNopalRounds().catch(() => {})
+  } finally {
+    startingRounds.value = false
+  }
+}
+
+const positionIsRounds = (position) => loopByMarket(position.market.id)?.execution === 'plume-rounds'
+
+// Repay from balance (the close of a rounds loop, D8). The repay and the withdraw are two transactions, each with its own
+// prompt: one click sends the repay and, when nOPAL is still in the position, the withdraw. A failed step is an error; a
+// pending one is said so, and nothing is reported as returned until a confirmed withdraw moves the balance.
+async function closeRounds(position) {
+  const token = tok(position.collateral.tokenId)
+  const before = state.balances[token.token_id] ?? 0
+  const repaying = roundsDebtOf(position)
+  let last = null
+  const repaid = await loopAction(roundsCloseLabelOf(position), async () => {
+    last = await runNopalStep('close')
+    if (last?.status === 'failed') throw new Error(last.error ?? 'The transaction failed.')
+  })
+  if (!repaid) return
+  // The withdraw is its own prompt after a confirmed repay: its refusal or failure is reported as the withdraw, and the
+  // repay stays a repay that succeeded.
+  if (repaying && last?.status === 'confirmed') {
+    let withdrawError = null
+    const withdrawn = await loopAction('Withdraw nOPAL', async () => {
+      try {
+        last = await runNopalStep('close')
+        if (last?.status === 'failed') throw new Error(last.error ?? 'The transaction failed.')
+      } catch (cause) {
+        withdrawError = cause
+        throw cause
+      }
+    })
+    if (!withdrawn) {
+      if (tx.status === 'error')
+        tx.error = `Debt repaid; the withdraw was not completed (${withdrawError?.message ?? 'not sent'}). Press Withdraw nOPAL to finish.`
+      else tx.note = 'Debt repaid. Press Withdraw nOPAL to get your nOPAL back.'
+      return
+    }
+  }
+  const returned = Math.max(0, (state.balances[token.token_id] ?? 0) - before)
+  if (last?.status === 'pending') tx.note = 'Still pending on Solana. Check again in a moment.'
+  else if (returned > 0) tx.note = `${amt(returned, 2)} ${token.name} returned to your wallet.`
+  else if (last?.status === 'confirmed' && repaying) tx.note = 'Debt repaid. Press Withdraw nOPAL to get it back.'
+}
+
 async function closeLoop(position) {
+  if (positionIsRounds(position)) return closeRounds(position)
   if (!positionView(position).readiness?.executionEnabled) return
   const c = tok(position.collateral.tokenId) // closing sells only the collateral that repays the debt; the rest comes back
   const before = state.balances[c.token_id] ?? 0
@@ -432,6 +613,8 @@ const status = computed(() => {
   // Kamino keeps one Multiply position per wallet and pair
   if (positions.value.some((p) => p.market.id === loop.value.market))
     return 'You already have an open loop. Close it to open a new one.'
+  // The button says why (ROUNDS_TEXT): no quote or message repeats it here.
+  if (roundsOnly.value) return null
   if (!(amount.value > 0)) return 'Enter an amount.'
   if (amount.value > (state.balances[coll.value.token_id] ?? 0))
     return `You only hold ${amt(state.balances[coll.value.token_id] ?? 0)} ${coll.value.name}.`
@@ -452,7 +635,12 @@ const status = computed(() => {
       : "Loops aren't open on Nysa yet."
   return null
 })
-const canAct = computed(() => !acting.value && !status.value && !!openReadiness.value?.executionEnabled)
+const canAct = computed(
+  () =>
+    !acting.value &&
+    !status.value &&
+    (roundsOnly.value ? roundsCanStart.value : !!openReadiness.value?.executionEnabled),
+)
 const quoteAge = computed(() =>
   quotedAt.value && quoted.value ? Math.max(0, Math.round((clock.value - quotedAt.value) / 1000)) : null,
 )
@@ -466,6 +654,7 @@ const positionView = (position) => {
   const net = collUsd - debtUsd
   const fullClose = strategyOf(loopConfig)?.actions?.fullClose ?? null
   return {
+    roundsReason: fullClose?.unavailableReasons?.find((item) => item.code === 'loop-execution-rounds')?.message ?? null,
     net,
     coll,
     leverage: net > 0 ? collUsd / net : null,
@@ -477,22 +666,36 @@ const positionView = (position) => {
   }
 }
 const positionCards = computed(() => positions.value.map((position) => ({ position, view: positionView(position) })))
+// The nOPAL rounds on record for this wallet, read when the page opens a rounds loop (and again after each step).
+watch(
+  () => [state.address, roundsOnly.value],
+  ([address, rounds]) => {
+    if (address && rounds) loadNopalRounds().catch(() => {})
+  },
+  { immediate: true },
+)
 const loopRows = computed(() =>
   visibleLoops.value.map((l) => ({ loop: l, netApy: netApyOf(l, l.maxLeverage), ...marketOf(l) })),
 )
 onMounted(() => {
   loadStrategies()
   loadSetupStatus()
+  fetch('/api/geo')
+    .then((response) => response.json())
+    .then((geo) => (plumeBlocked.value = geo.plumeBlocked === true))
+    .catch(() => {})
 })
 </script>
 
 <template>
   <NotFound v-if="!LOOP_ENABLED && !state.loopVisible" />
+  <!-- A betaOnly loop's page is a 404 for every wallet outside LOOP_WALLETS (its list entry is hidden too). -->
+  <NotFound v-else-if="asset && loop.betaOnly && !state.loopBeta" />
 
   <template v-else-if="!asset">
     <div class="n-page-head head-center">
       <h1 class="n-h1">Loops</h1>
-      <p class="n-sub">Multiply your yield by borrowing against it, in one transaction.</p>
+      <p class="n-sub">Multiply your yield by borrowing against it.</p>
     </div>
     <div class="n-seg toggle seg-center">
       <button :class="{ on: tab === 'loops' }" :aria-pressed="tab === 'loops'" @click="tab = 'loops'">Loops</button>
@@ -514,6 +717,8 @@ onMounted(() => {
         :view="view"
         :picked="route.query.position === position.id || highlight === position.id"
         :acting="acting"
+        :rounds="positionIsRounds(position)"
+        :close-label="roundsCloseLabelOf(position)"
         @close="closeLoop(position)"
       />
     </template>
@@ -533,8 +738,9 @@ onMounted(() => {
           >
         </div>
         <p class="n-sub blurb">
-          {{ loop.blurb }} A loop deposits your {{ coll.name }} on Kamino and borrows {{ debt.name }} against it to buy
-          more, in one transaction.
+          {{ loop.blurb }} A loop deposits your {{ coll.name }} on Kamino and borrows {{ debt.name }} against it{{
+            loopBuys
+          }}
         </p>
         <div class="n-stats d-stats">
           <div class="n-stat">
@@ -646,14 +852,25 @@ onMounted(() => {
         </section>
         <p v-if="setupError" class="err" role="status">{{ setupError }}</p>
 
+        <!-- The round plan's carry: the same acknowledgement as the atomic loop, shown before the button (still disabled). -->
+        <label v-if="roundsOnly && nopalPlan?.carry?.requiresAcknowledgement" class="ack"
+          ><input v-model="nopalAcknowledged" type="checkbox" /><span
+            >At current rates this loop earns less than it costs. I understand rates can change.</span
+          ></label
+        >
+
         <label v-if="quoted && preview.carry?.requiresAcknowledgement" class="ack"
           ><input v-model="carryAcknowledged" type="checkbox" /><span
             >At current rates this loop earns less than it costs. I understand rates can change.</span
           ></label
         >
 
-        <button class="n-btn-block go" :disabled="!canAct" @click="openLoop">
-          {{ acting ? 'Opening…' : `Loop ${lev(leverage)}` }}
+        <p v-if="roundsOnly && plumeBlocked" class="n-note" role="status">
+          Plume doesn't allow nOPAL rounds from your country, so this loop can't be opened here. You can still repay and
+          withdraw.
+        </p>
+        <button class="n-btn-block go" :disabled="!canAct || startingRounds" @click="openLoop">
+          {{ acting ? 'Opening…' : roundsOnly ? 'Start nOPAL rounds' : `Loop ${lev(leverage)}` }}
         </button>
         <p v-if="status" class="why">{{ status }}</p>
         <p v-if="state.address && amount > 0" class="fresh" aria-live="polite">
@@ -666,7 +883,11 @@ onMounted(() => {
           </ul>
         </details>
         <p v-if="error" class="err" role="status">{{ error }}</p>
+        <p v-else-if="roundsOnly && roundsNote" class="why" role="status">{{ roundsNote }}</p>
       </aside>
+
+      <NopalRounds v-if="roundsOnly" class="d-body" :acting="acting || startingRounds" />
+      <GetNopal v-if="roundsOnly" class="d-body" :plume-blocked="plumeBlocked" />
 
       <LoopEarnings
         class="d-body"
@@ -681,6 +902,9 @@ onMounted(() => {
         :fee-bps="feeBps"
         :quote="quoted ? preview : null"
         :rates-as-of="strategyOf(loop)?.carry?.asOf"
+        :nopal-plan="roundsOnly ? nopalPlan : null"
+        :nopal-loading="nopalLoading"
+        :nopal-error="roundsOnly ? nopalError : null"
       />
     </div>
   </template>

@@ -1,0 +1,12 @@
+{
+  "capturedAt": "2026-12-15",
+  "source": "live Nest API, GET status of an unknown signature",
+  "request": {
+    "method": "GET",
+    "path": "/solana/redeem-status/1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "httpStatus": 404,
+  "body": {
+    "error": "Redeem status not found for signature: 1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+  }
+}

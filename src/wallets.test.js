@@ -30,7 +30,8 @@ Object.defineProperty(globalThis, 'navigator', {
   configurable: true,
 })
 
-const { connectUrl, signUrl, readDeeplinkReturn, deeplinkSession } = await import('./wallets.js')
+const { connectUrl, signUrl, signAllTransactionsUrl, readDeeplinkReturn, deeplinkSession } =
+  await import('./wallets.js')
 const b58 = (b) => getBase58Decoder().decode(b)
 const fromB58 = (s) => new Uint8Array(getBase58Encoder().encode(s))
 const walletKp = nacl.box.keyPair() // Phantom's side
@@ -115,6 +116,33 @@ assert.equal(href, 'https://app.nysa.finance/earn')
     assert.deepEqual(withSignature(wire(unsigned), signer.address, signed.signatures[signer.address]), wire(signed))
   }
   assert.throws(() => withSignature(wire(unsigned), user, new Uint8Array(64)), /does not need a signature/)
+}
+
+// signAllTransactions (Phantom and Solflare): every transaction is sent encrypted in one request, and the wallet
+// returns them all signed in one answer.
+{
+  const first = Uint8Array.from({ length: 120 }, (_, i) => i)
+  const second = Uint8Array.from({ length: 150 }, (_, i) => 7 * i)
+  const s = new URL(
+    signAllTransactionsUrl([Buffer.from(first).toString('base64'), Buffer.from(second).toString('base64')]),
+  )
+  assert.equal(s.pathname.endsWith('/signAllTransactions'), true)
+  assert.equal(s.searchParams.get('redirect_link').includes('nysa_dl=sign-all'), true)
+  const req = JSON.parse(
+    new TextDecoder().decode(
+      nacl.box.open.after(fromB58(s.searchParams.get('payload')), fromB58(s.searchParams.get('nonce')), shared),
+    ),
+  )
+  assert.deepEqual(req.transactions, [b58(first), b58(second)])
+  const signedFirst = Uint8Array.from({ length: 120 }, (_, i) => 255 - (i % 256))
+  const signedSecond = Uint8Array.from({ length: 150 }, (_, i) => 3 * i)
+  back(s.searchParams.get('redirect_link'), seal({ transactions: [b58(signedFirst), b58(signedSecond)] }, shared))
+  assert.deepEqual(readDeeplinkReturn(), {
+    action: 'sign-all',
+    signedAll: [Buffer.from(signedFirst).toString('base64'), Buffer.from(signedSecond).toString('base64')],
+  })
+  back(s.searchParams.get('redirect_link'), seal({ transactions: [] }, shared))
+  assert.deepEqual(readDeeplinkReturn(), { action: 'sign-all', error: 'The wallet returned no transactions' })
 }
 
 console.log('wallets ok')

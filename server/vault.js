@@ -8,7 +8,7 @@ import {
 } from '@kamino-finance/klend-sdk'
 import { address } from '@solana/kit'
 import Decimal from 'decimal.js'
-import { LIVE, MARKETS, OTHER_MARKETS, VAULTS, TOKENS } from '../shared/config.js'
+import { LIVE, MARKETS, VAULTS, TOKENS } from '../shared/config.js'
 import { rpc, NONE } from './rpc.js'
 
 const require = createRequire(import.meta.url)
@@ -18,6 +18,53 @@ export const vaultClient = new KaminoVaultClient(rpc, DEFAULT_RECENT_SLOT_DURATI
 const SECONDS_PER_YEAR = 365.242199 * 24 * 60 * 60 // as klend-sdk
 const U64_MAX = '18446744073709551615' // an allocation cap of u64::MAX = uncapped
 const n = (d) => (d == null ? 0 : Number(d.toString()))
+
+// One row per allocated reserve, from the vault's on-chain state (readVault). Exported for vault.test.js.
+// A reserve is looked up in `markets` (LIVE and loop-only markets): its market id and name come from config, so a
+// market only in the loop list still shows up as the vault's exposure.
+export function allocationRows({
+  reserveAddrs,
+  reserves,
+  weights,
+  caps,
+  ctokens,
+  holdings,
+  targetAllocation,
+  total,
+  dec,
+  now,
+  markets = MARKETS,
+}) {
+  // a reserve the curator zeroed and emptied stays listed on-chain: not an allocation any more
+  const allocated = reserveAddrs.filter(
+    (a) => Number(weights.get(a)?.targetWeight ?? 0) > 0 || n(holdings.investedInReserves.get(a)) >= 0.01,
+  )
+  return allocated.map((a) => {
+    const r = reserves.get(a)
+    const m = LIVE.find((x) => x.kaminoMarket === String(r.state.lendingMarket))
+    const known = markets.find((x) => x.kaminoMarket === String(r.state.lendingMarket))
+    const invested = n(holdings.investedInReserves.get(a))
+    const supply = BigInt(String(r.state.collateral.mintTotalSupply))
+    const mine = ctokens.get(String(a)) ?? 0n
+    const part = (raw) => (supply > 0n ? Number((raw * mine) / supply) / 10 ** dec : 0)
+    return {
+      reserve: String(a),
+      market: String(r.state.lendingMarket),
+      marketId: m?.id ?? null, // only Nysa markets have a page
+      marketName: known?.name ?? null,
+      collateral: known?.collateral ?? [],
+      weight: Number(weights.get(a)?.targetWeight ?? 0),
+      cap: caps.get(String(a)) === U64_MAX ? null : Number(caps.get(String(a))) / 10 ** dec, // null = uncapped
+      invested,
+      share: total > 0 ? (invested / total) * 100 : 0,
+      targetShare: total > 0 ? (n(targetAllocation.get(a)) / total) * 100 : 0,
+      supplyApy: r.totalSupplyAPY(now) * 100,
+      // as DefiLlama's adapter reads it (debt is Q60 fixed point)
+      liquid: part(BigInt(String(r.state.liquidity.totalAvailableAmount))),
+      lent: part(BigInt(String(r.state.liquidity.borrowedAmountSf)) >> 60n),
+    }
+  })
+}
 
 export async function readVault(v, markets, now) {
   const kv = new KaminoVault(rpc, address(v.address), DEFAULT_RECENT_SLOT_DURATION_MS)
@@ -64,36 +111,17 @@ export async function readVault(v, markets, now) {
     state.vaultAllocationStrategy.map((x) => [String(x.reserve), BigInt(String(x.ctokenAllocation))]),
   )
 
-  // a reserve the curator zeroed and emptied stays listed on-chain: not an allocation any more
-  const allocated = reserveAddrs.filter(
-    (a) => Number(weights.get(a)?.targetWeight ?? 0) > 0 || n(holdings.investedInReserves.get(a)) >= 0.01,
-  )
-  const allocations = allocated.map((a) => {
-    const r = reserves.get(a)
-    const m = LIVE.find((x) => x.kaminoMarket === String(r.state.lendingMarket))
-    const known =
-      MARKETS.find((x) => x.kaminoMarket === String(r.state.lendingMarket)) ??
-      OTHER_MARKETS.find((x) => x.kaminoMarket === String(r.state.lendingMarket))
-    const invested = n(holdings.investedInReserves.get(a))
-    const supply = BigInt(String(r.state.collateral.mintTotalSupply))
-    const mine = ctokens.get(String(a)) ?? 0n
-    const part = (raw) => (supply > 0n ? Number((raw * mine) / supply) / 10 ** dec : 0)
-    return {
-      reserve: String(a),
-      market: String(r.state.lendingMarket),
-      marketId: m?.id ?? null, // only Nysa markets have a page
-      marketName: known?.name ?? null,
-      collateral: known?.collateral ?? [],
-      weight: Number(weights.get(a)?.targetWeight ?? 0),
-      cap: caps.get(String(a)) === U64_MAX ? null : Number(caps.get(String(a))) / 10 ** dec, // null = uncapped
-      invested,
-      share: total > 0 ? (invested / total) * 100 : 0,
-      targetShare: total > 0 ? (n(target.targetReservesAllocation.get(a)) / total) * 100 : 0,
-      supplyApy: r.totalSupplyAPY(now) * 100,
-      // as DefiLlama's adapter reads it (debt is Q60 fixed point)
-      liquid: part(BigInt(String(r.state.liquidity.totalAvailableAmount))),
-      lent: part(BigInt(String(r.state.liquidity.borrowedAmountSf)) >> 60n),
-    }
+  const allocations = allocationRows({
+    reserveAddrs,
+    reserves,
+    weights,
+    caps,
+    ctokens,
+    holdings,
+    targetAllocation: target.targetReservesAllocation,
+    total,
+    dec,
+    now,
   })
   // As Kamino shows it: uninvested tokens count as idle.
   const borrowed = reserveAddrs.reduce(

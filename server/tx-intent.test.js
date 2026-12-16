@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
-import { createBorrowerFlowIntentStore, createSwapIntentStore, TransactionIntentError } from './tx-intent.js'
+import {
+  createBorrowerFlowIntentStore,
+  createPlumeIntentStore,
+  createSwapIntentStore,
+  TransactionIntentError,
+} from './tx-intent.js'
 
 let now = 1_000
 let id = 0
@@ -73,3 +78,50 @@ assert.throws(
 )
 
 console.log('transaction intents ok')
+
+// Get nOPAL intents: a plume-mint or nysa-fee intent is consumed once, by its own kind and group; discard drops one.
+{
+  let clock = 1_000
+  let n = 0
+  const plume = createPlumeIntentStore({ ttlMs: 90_000, now: () => clock, idFactory: () => `plume-${++n}` })
+  const metadata = { kind: 'nysa-fee', groupId: 'group-1', amountBaseUnits: '1000000' }
+  const fee = plume.issue({ wallet, messageBytes: Uint8Array.of(1, 2), metadata, expiresAt: clock + 45_000 })
+  assert.equal(fee.expiresAt, 46_000, 'an issue can shorten the store ttl to the 45 s single-prompt window')
+  assert.throws(
+    () => plume.issue({ wallet, messageBytes: Uint8Array.of(3), metadata: { ...metadata, kind: 'lending-build' } }),
+    TransactionIntentError,
+  )
+  assert.throws(
+    () => plume.issue({ wallet, messageBytes: Uint8Array.of(3), metadata: { ...metadata, groupId: '' } }),
+    TransactionIntentError,
+  )
+  assert.throws(
+    () => plume.issue({ wallet, messageBytes: Uint8Array.of(3), metadata: { ...metadata, amountBaseUnits: '0' } }),
+    TransactionIntentError,
+  )
+  assert.equal(plume.assertAndConsume(fee.id, wallet, Uint8Array.of(1, 2)).metadata.kind, 'nysa-fee')
+  assert.throws(() => plume.assertAndConsume(fee.id, wallet, Uint8Array.of(1, 2)), /Unknown or already used/)
+
+  const mint = plume.issue({
+    wallet,
+    messageBytes: Uint8Array.of(4),
+    metadata: { kind: 'plume-mint', groupId: 'group-1', amountBaseUnits: '999000000' },
+  })
+  assert.equal(mint.expiresAt, clock + 90_000, 'without an expiry the two-prompt window applies')
+  assert.equal(plume.discard(mint.id), true)
+  assert.throws(
+    () => plume.assertAndConsume(mint.id, wallet, Uint8Array.of(4)),
+    /Unknown or already used/,
+    'a discarded intent cannot be used',
+  )
+  assert.equal(plume.discard(mint.id), false)
+
+  const expiring = plume.issue({
+    wallet,
+    messageBytes: Uint8Array.of(5),
+    metadata: { kind: 'nysa-fee', groupId: 'group-2', amountBaseUnits: '5' },
+    expiresAt: clock + 45_000,
+  })
+  clock += 45_000
+  assert.throws(() => plume.assertAndConsume(expiring.id, wallet, Uint8Array.of(5)), /expired/)
+}

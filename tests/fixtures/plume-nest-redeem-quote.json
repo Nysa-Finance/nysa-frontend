@@ -1,0 +1,33 @@
+{
+  "capturedAt": "2026-12-15",
+  "source": "live Nest API, read-only quote or build",
+  "request": {
+    "method": "POST",
+    "path": "/solana/nest/redeem/quote",
+    "body": {
+      "nestVaultSlug": "nest-opal-vault",
+      "rawAmountNestToken": "1000000000"
+    }
+  },
+  "httpStatus": 200,
+  "body": {
+    "data": {
+      "nestVaultSlug": "nest-opal-vault",
+      "redemptionAsset": "USDC",
+      "nestVaultAddress": "0xd258029cf5a177e3306e09fbea63424543a505c0",
+      "shareAmount": "1000000000",
+      "shareDecimals": 6,
+      "redemptionAmount": "1123525181",
+      "redemptionDecimals": 6,
+      "feeAmount": "1687819",
+      "fees": {
+        "ratePpm": 1500,
+        "flatAmount": "0",
+        "maxRatePpm": 200000,
+        "maxFlatAmount": "0"
+      },
+      "cctpFeeAmount": "224706",
+      "netRedemptionAmount": "1123300475"
+    }
+  }
+}

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import bs58 from 'bs58'
-import { LIVE, TOKENS } from '../shared/config.js'
+import { GEO_REFUSED } from './http.js'
+import { LIVE, TOKENS, loopById } from '../shared/config.js'
 import { indexedPositionSummary, loopPositionIdentity, recordIndexedObligation } from './positions.js'
 import { evaluateLoopActionReadiness, LOOP_ALLOWED_MARKET_IDS, LOOP_POSITION_MARKET_IDS } from './strategy.js'
 import {
@@ -565,5 +566,122 @@ assert.equal(
   300,
   'Farm Points snapshot carries the combined vanilla and Multiply deposits',
 )
+
+// nOPAL (plume-rounds): the atomic open and close are refused before any quote, and Plume's country list gates its
+// preview (AC-01.3, AC-01.4, NFR-03). routes/loop.js reads LOOP_WALLETS at import, so it is loaded after setting it.
+const BETA_WALLET = 'So11111111111111111111111111111111111111112'
+process.env.LOOP_WALLETS = BETA_WALLET
+const { loopGeoRefusal, loopRoutes, loopTxRefused } = await import('./routes/loop.js')
+const { PLUME_GEO_REFUSED } = await import('./http.js')
+const fakeRes = () => ({
+  statusCode: 0,
+  headers: {},
+  body: '',
+  setHeader(name, value) {
+    this.headers[name] = value
+  },
+  end(body) {
+    this.body = body
+  },
+})
+const POSITION = `multiply:${'a'.repeat(64)}`
+const realFetch = globalThis.fetch
+globalThis.fetch = () => {
+  throw new Error('a refused nOPAL transaction must not reach a quote provider')
+}
+try {
+  for (const kind of ['loop-open', 'loop-close']) {
+    const res = fakeRes()
+    const answered = loopTxRefused(res, {
+      kind,
+      wallet: BETA_WALLET,
+      market: 'sol-nopal-usdc',
+      amount: '1',
+      leverage: 2,
+      positionId: POSITION,
+    })
+    assert.equal(answered, true, `${kind} on nOPAL is answered, not built`)
+    assert.equal(res.statusCode, 409)
+    assert.deepEqual(
+      JSON.parse(res.body).unavailableReasons.map((item) => item.code),
+      ['loop-execution-rounds'],
+      `${kind} on nOPAL is refused with loop-execution-rounds`,
+    )
+  }
+  const outsider = fakeRes()
+  assert.equal(
+    loopTxRefused(outsider, {
+      kind: 'loop-open',
+      wallet: '11111111111111111111111111111111',
+      market: 'sol-nopal-usdc',
+      amount: '1',
+      leverage: 2,
+    }),
+    true,
+  )
+  assert.equal(outsider.statusCode, 403, 'a wallet outside LOOP_WALLETS gets a 403 refusal first')
+} finally {
+  globalThis.fetch = realFetch
+}
+
+const country = (code) => ({ headers: code ? { 'cf-ipcountry': code } : {} })
+assert.deepEqual(loopGeoRefusal(loopById('nopal'), country('SG')), PLUME_GEO_REFUSED, 'Singapore gets Plume refusal')
+assert.ok(loopGeoRefusal(loopById('nopal'), country('US')), "the US is on Plume's list")
+assert.ok(loopGeoRefusal(loopById('nopal'), country('UA')), "all of Ukraine is on Plume's list")
+assert.ok(loopGeoRefusal(loopById('nopal'), country('CA')), "Nysa's own GEO_BLOCKED set stays on the Plume list")
+assert.equal(loopGeoRefusal(loopById('nopal'), country('DE')), null, 'Germany passes the nOPAL geo check')
+assert.equal(loopGeoRefusal(loopById('otfy'), country('SG')), null, 'oTFY keeps its own geo rule (none)')
+assert.equal(loopGeoRefusal(loopById('usdy'), country('US')), GEO_REFUSED, 'USDY keeps the market geo rule')
+assert.equal(loopGeoRefusal(loopById('usdy'), country('DE')), null)
+
+// POST /api/loop-preview for nOPAL: a restricted country is refused with Plume's text; an allowed one gets the strategy
+// and its reason, with no quote (the atomic preview would ask Jupiter for a route that does not exist).
+const previewRoute = loopRoutes.find(([method, pattern]) => method === 'POST' && pattern.test('/api/loop-preview'))[2]
+let ip = 0
+const previewRequest = (headers, body) => {
+  ip += 1
+  const address = `203.0.113.${ip}`
+  const payload = JSON.stringify({
+    marketId: 'sol-nopal-usdc',
+    fundingAmount: '10',
+    leverage: 2,
+    wallet: BETA_WALLET,
+    ...body,
+  })
+  return {
+    method: 'POST',
+    url: '/api/loop-preview',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': address, ...headers },
+    socket: { remoteAddress: address },
+    async *[Symbol.asyncIterator]() {
+      yield payload
+    },
+  }
+}
+const preview = async (headers, body) => {
+  const res = fakeRes()
+  await previewRoute(previewRequest(headers, body), res)
+  return { status: res.statusCode, body: JSON.parse(res.body) }
+}
+const refused = await preview({ 'cf-ipcountry': 'SG' })
+assert.equal(refused.status, 403)
+assert.equal(refused.body.error, PLUME_GEO_REFUSED.error)
+const allowed = await preview({ 'cf-ipcountry': 'DE' })
+assert.equal(allowed.status, 200)
+assert.equal(allowed.body.execution, 'plume-rounds')
+assert.equal(allowed.body.executionEnabled, false)
+assert.equal(allowed.body.previewId, undefined, 'no preview is stored for a loop with no atomic route')
+const reasonCodes = allowed.body.actionReadiness.unavailableReasons.map((item) => item.code)
+assert.ok(reasonCodes.includes('loop-execution-rounds'), 'the preview says why the open is refused')
+for (const atomicOnly of [
+  'provider-not-configured',
+  'production-provider-key-missing',
+  'atomic-feasibility-unverified',
+  'atomic-loop-builder-unavailable',
+  'route-readiness-unavailable',
+  'fork-proof-missing',
+]) {
+  assert.ok(!reasonCodes.includes(atomicOnly), `${atomicOnly} is an atomic gate nOPAL does not have`)
+}
 
 console.log('Multiply loop consumer readiness ok')

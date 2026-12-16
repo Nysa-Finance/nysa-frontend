@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { resolveTransactionStatus } from './tx.js'
+import { resolveTransactionStatus, txStatusFor } from './tx.js'
 
 const confirmed = { slot: 42, err: null, confirmationStatus: 'confirmed' }
 const failed = { slot: 43, err: { InstructionError: [0, 'Custom'] }, confirmationStatus: 'finalized' }
@@ -65,5 +65,46 @@ const historyUnavailable = await resolveTransactionStatus('history-unavailable',
   },
 })
 assert.deepEqual(historyUnavailable, { status: 'pending' }, 'history RPC errors preserve an unknown pending outcome')
+
+// MUST-FIX 3: the rounds' reconciliation (failOnReadError) must see a failed read, not a finding of 'pending'.
+await assert.rejects(
+  resolveTransactionStatus('history-unavailable-strict', {
+    getSignatureStatuses: async (_signatures, config) => {
+      if (config?.searchTransactionHistory) throw new Error('429 Too Many Requests')
+      return { value: [null] }
+    },
+    getTransaction: async () => {
+      throw new Error('must not query transaction details without a status')
+    },
+    failOnReadError: true,
+  }),
+  /429/,
+  'a failed history read throws when the caller asked for read errors',
+)
+
+// The shared status (lending and loop routes) still answers pending on a failed history read; only the strict variant throws.
+const historyDown = {
+  getSignatureStatuses: (_signatures, config) => ({
+    send: async () => {
+      if (config?.searchTransactionHistory) throw new Error('history unavailable')
+      return { value: [null] }
+    },
+  }),
+  getTransaction: () => ({
+    send: async () => {
+      throw new Error('must not query transaction details without a status')
+    },
+  }),
+}
+assert.deepEqual(
+  await txStatusFor('shared-history-down', { rpcClient: historyDown }),
+  { status: 'pending' },
+  'txStatus keeps answering pending on a history read error (lending and loop routes)',
+)
+await assert.rejects(
+  txStatusFor('strict-history-down', { strict: true, rpcClient: historyDown }),
+  /history unavailable/,
+  'the strict variant (rounds reconciliation) throws on a history read error',
+)
 
 console.log('historical transaction status reconciliation ok')

@@ -1,7 +1,7 @@
 // The browser never calls the Solana RPC (its key stays on the server): market data, account data and transactions all come from the backend.
 import { reactive, markRaw } from 'vue'
 import { getWallets } from '@wallet-standard/app'
-import { getBase58Decoder } from '@solana/kit'
+import { getBase58Decoder, getSignatureFromTransaction, getTransactionDecoder } from '@solana/kit'
 import {
   confirmedSwapAmountFromTransaction,
   pendingSwapChainOutcome,
@@ -34,6 +34,7 @@ import {
   connectUrl,
   signUrl,
   readDeeplinkReturn,
+  signAllTransactionsUrl,
   clearDeeplinkSession,
 } from './wallets.js'
 import { createWalletConnectWallet } from './walletconnect.js'
@@ -42,6 +43,7 @@ const TOS_KEY = 'nysaTosAccepted.v1'
 const WALLET_KEY = 'connectedWallet'
 const PENDING_KEY = 'nysaPendingTx'
 const SETUP_RECOVERY_KEY = 'nysaSetupRecovery'
+const PLUME_MINT_KEY = 'nysaPlumeMint' // one Get nOPAL request, from build to status
 const CHAIN = 'solana:mainnet'
 const ACCOUNT_REFRESH_MS = 60_000 // right after a transaction it refreshes at once
 const CONFIRM_TIMEOUT_MS = 90_000
@@ -139,10 +141,12 @@ export const state = reactive({
   handoff: null,
   lendingPending: safe(() => JSON.parse(localStorage.getItem(PENDING_KEY))),
   lendingActionBusy: false,
+  nopalRounds: null, // the lever-up sequence on record and the wallet's position (GET /api/nopal-loop/sequence)
   lendingBuildCancelable: safe(() => canCancelBuildReservation(JSON.parse(localStorage.getItem(PENDING_KEY))), false),
   lendingSetupRecovery: safe(() => JSON.parse(localStorage.getItem(SETUP_RECOVERY_KEY))),
   setupRecoveryBusy: false,
   swapPending: safe(() => JSON.parse(localStorage.getItem('nysaPendingSwap'))),
+  plumeMint: safe(() => JSON.parse(localStorage.getItem(PLUME_MINT_KEY))),
   swapOutcome: safe(() => JSON.parse(localStorage.getItem('nysaSwapFlowOutcome'))),
   blockedWallet: null,
   localFork: false, // on a local fork wallets only sign and the backend sends: a wallet would send to mainnet
@@ -300,6 +304,7 @@ async function api(path, init) {
           : `Server responded ${res.status}`),
     )
     error.status = res.status
+    error.body = body
     throw error
   }
   return body
@@ -958,6 +963,260 @@ async function confirmedSwapOutcome(signature, pending) {
     throw new Error('Swap signature is still pending. Do not rebuild until its outcome is reconciled.')
   if (outcome.status === 'failed') throw new Error(`Swap failed on-chain: ${outcome.error}`)
   return outcome
+}
+
+// Get nOPAL (Phase 3). The Nysa fee is signed with Plume's mint and held by the server: the mint is relayed first, and the
+// fee is sent only once the mint confirms on Solana. The record lives in localStorage, so a reload resumes it.
+const persistedPlumeMint = () => safe(() => JSON.parse(localStorage.getItem(PLUME_MINT_KEY)))
+function writePlumeMint(record) {
+  safe(() => localStorage.setItem(PLUME_MINT_KEY, JSON.stringify(record)))
+  state.plumeMint = record
+}
+export function dismissPlumeMint() {
+  safe(() => localStorage.removeItem(PLUME_MINT_KEY))
+  state.plumeMint = null
+}
+
+// Builds the request on the server (fee, Plume's verified mint, intents) and asks the wallet to sign it.
+export async function startPlumeMint(amountUsdc) {
+  if (!wallet || !account || !state.address) throw new Error('Connect a Solana wallet to continue.')
+  const signer = account.address
+  if (persistedPlumeMint()) throw pendingActionError('A Get nOPAL may still be pending. Finish it first.')
+  if (persistedLendingPending() || persistedSwapPending())
+    throw pendingActionError('Another transaction may still be pending. Reconcile it first.')
+  const built = await api('/api/plume/mint/build', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      wallet: signer,
+      amountUsdc: String(amountUsdc),
+      signing: wallet.deeplink ? 'single' : 'split',
+    }),
+  })
+  if (state.address !== signer || account?.address !== signer)
+    throw new Error('The connected wallet changed while the request was built.')
+  writePlumeMint({
+    groupId: built.groupId,
+    wallet: signer,
+    signing: built.signing,
+    promptCount: built.promptCount,
+    mintUsdc: built.mintUsdc,
+    feeUsdc: built.feeUsdc,
+    feeBps: built.feeBps,
+    expectedNopal: built.expectedNopal,
+    expiresAt: built.expiresAt,
+    mint: built.mint,
+    fee: built.fee,
+    stage: 'awaiting-signature',
+    signedMint: null,
+    signedFee: null,
+    signature: null,
+    status: null,
+    solanaMint: null,
+    feeState: null,
+    feeReason: null,
+    feeSignature: null,
+  })
+  return continuePlumeMint()
+}
+
+// Signs the waiting request: one wallet call for both transactions when the wallet takes two inputs, otherwise one
+// prompt each. Nothing is sent before both are signed.
+export async function continuePlumeMint() {
+  const record = persistedPlumeMint()
+  if (record?.stage !== 'awaiting-signature') throw new Error('No Get nOPAL is waiting for a signature.')
+  if (record.expiresAt <= Date.now()) {
+    dismissPlumeMint()
+    throw new Error('The Get nOPAL build expired. Start it again.')
+  }
+  if (state.address !== record.wallet || account?.address !== record.wallet)
+    throw new Error('The connected wallet changed. Start Get nOPAL again.')
+  if (wallet.deeplink) {
+    const url = record.fee ? signAllTransactionsUrl([record.mint.tx, record.fee.tx]) : signUrl(record.mint.tx)
+    state.handoff = { status: 'ready', label: 'Get nOPAL', wallet: wallet.name, url }
+    return { status: 'pending' }
+  }
+  const sign = wallet.features['solana:signTransaction']?.signTransaction
+  if (typeof sign !== 'function') {
+    dismissPlumeMint()
+    throw new Error('This wallet cannot sign Get nOPAL. Use a wallet that supports signTransaction.')
+  }
+  const mintInput = { account, chain: CHAIN, transaction: fromBase64(record.mint.tx) }
+  const feeInput = record.fee ? { account, chain: CHAIN, transaction: fromBase64(record.fee.tx) } : null
+  const inputs = feeInput ? [mintInput, feeInput] : [mintInput]
+  let outputs
+  try {
+    outputs = await reauthorized(() => sign(...inputs))
+  } catch (error) {
+    if (definiteWalletRejection(error) || !feeInput) {
+      dismissPlumeMint()
+      throw error
+    }
+    // A wallet that does not take two inputs at once: one prompt each.
+    outputs = [...(await sign(mintInput)), ...(await sign(feeInput))]
+  }
+  if (feeInput && outputs?.length === 1) {
+    try {
+      outputs = [outputs[0], ...(await reauthorized(() => sign(feeInput)))]
+    } catch (error) {
+      dismissPlumeMint()
+      throw error
+    }
+  }
+  const signedMint = outputs?.[0]?.signedTransaction
+  const signedFee = feeInput ? outputs?.[1]?.signedTransaction : null
+  if (!(signedMint instanceof Uint8Array) || (feeInput && !(signedFee instanceof Uint8Array))) {
+    dismissPlumeMint()
+    throw new Error('The wallet did not return every signed Get nOPAL transaction.')
+  }
+  if (state.address !== record.wallet || account?.address !== record.wallet) {
+    dismissPlumeMint()
+    throw new Error('The connected wallet changed while Get nOPAL was being signed.')
+  }
+  return relayPlumeMint({
+    ...record,
+    signedMint: base64(signedMint),
+    signedFee: signedFee ? base64(signedFee) : null,
+  })
+}
+
+// The mint's signature, from its signed bytes (its first signature). Kept with the request, so a request that stops part way
+// (a reload, a lost reply) can be found on Plume again. null when the bytes do not decode.
+function signatureOf(signedBase64) {
+  try {
+    return getSignatureFromTransaction(getTransactionDecoder().decode(fromBase64(signedBase64)))
+  } catch {
+    return null
+  }
+}
+
+// Persist the request before the relay, so a reload knows it may have been sent. The mint is sent once; a 4xx answer means
+// nothing was sent, so the request is dropped. Anything else (a 5xx, a lost reply, a reload mid-send) leaves it unknown,
+// with the mint's signature when there is one: Plume is asked about that signature until it answers. The signed bytes are
+// not kept in storage once the send has been attempted.
+async function relayPlumeMint(record) {
+  const { signedMint, signedFee, ...rest } = record
+  const signature = signatureOf(signedMint)
+  writePlumeMint({ ...rest, stage: 'sending', signature })
+  let sent
+  try {
+    sent = await api('/api/plume/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        wallet: record.wallet,
+        groupId: record.groupId,
+        mint: { tx: signedMint, intentId: record.mint.intentId },
+        fee: record.fee ? { tx: signedFee, intentId: record.fee.intentId } : null,
+      }),
+    })
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500) dismissPlumeMint()
+    else
+      writePlumeMint({
+        ...rest,
+        stage: 'unknown',
+        signature: error.body?.mintSignature ?? signature,
+        error: error.message,
+      })
+    throw error
+  }
+  writePlumeMint({ ...rest, stage: 'sent', signature: sent.mintSignature, feeState: sent.fee ?? null })
+  loadAccount(true).catch(() => {})
+  return { status: 'sent', signature: sent.mintSignature }
+}
+
+// Wallet return from the deeplink: both transactions in one return (sign-all), or the mint alone when there is no fee.
+export async function resumePlumeDeeplink(ret) {
+  const record = persistedPlumeMint()
+  if (record?.stage !== 'awaiting-signature') return
+  if (ret.error) {
+    dismissPlumeMint()
+    state.handoff = { status: 'error', label: 'Get nOPAL', error: ret.error }
+    return
+  }
+  if (state.address !== record.wallet) {
+    dismissPlumeMint()
+    state.handoff = {
+      status: 'error',
+      label: 'Get nOPAL',
+      error: 'The connected wallet changed while Get nOPAL was open.',
+    }
+    return
+  }
+  const expected = record.fee ? 2 : 1
+  const signed =
+    ret.action === 'sign-all' ? ret.signedAll : ret.action === 'sign' && expected === 1 ? [ret.signed] : null
+  if (signed?.length !== expected) {
+    dismissPlumeMint()
+    state.handoff = { status: 'error', label: 'Get nOPAL', error: 'Unexpected wallet response, start Get nOPAL again.' }
+    return
+  }
+  state.handoff = { status: 'sending', label: 'Get nOPAL' }
+  try {
+    await relayPlumeMint({
+      ...record,
+      signedMint: signed[0],
+      signedFee: record.fee ? signed[1] : null,
+    })
+    state.handoff = null
+  } catch (error) {
+    state.handoff = { status: 'error', label: 'Get nOPAL', error: error.message }
+  }
+}
+
+// Whether the server runs Get nOPAL (PLUME_NEST_API is set). Read without a wallet: it says nothing about the caller.
+export const plumeAvailable = () => api('/api/plume/available')
+
+// The status of a sent request, or of an unknown one that has a signature: the mint on Solana, the fee's state (held, sent,
+// dropped, or unknown when the server no longer knows the hold), and Plume's status. `status` is Plume's mapped status
+// (completed, failed, refunded, or pending); `plumeStatus` is the word Plume gave.
+export async function refreshPlumeMint() {
+  const record = persistedPlumeMint()
+  const open = record?.stage === 'sent' || (record?.stage === 'unknown' && !!record.signature)
+  if (!open) return record
+  const res = await api(`/api/plume/status/${record.signature}?wallet=${record.wallet}`)
+  // Plume has not indexed a request that was never acknowledged: it stays unknown until Plume knows it, or it is dismissed.
+  if (record.stage === 'unknown' && res.notFound) return record
+  const keptFeeState = ['sent', 'dropped', 'none'].includes(record.feeState) ? record.feeState : 'unknown'
+  const next = {
+    ...record,
+    stage: 'sent',
+    status: res.status ?? null,
+    plumeStatus: res.overallStatus ?? null,
+    solanaMint: res.solana?.mint ?? record.solanaMint ?? null,
+    // No hold on the server (it restarted, or the hold aged out): the fee's outcome is no longer known.
+    feeState: res.fee?.state ?? keptFeeState,
+    feeReason: res.fee?.reason ?? null,
+    feeSignature: res.fee?.signature ?? null,
+  }
+  writePlumeMint(next)
+  if (next.status === 'completed' && record.status !== 'completed') loadAccount(true).catch(() => {})
+  return next
+}
+
+export const quotePlumeMint = (amountUsdc) =>
+  api('/api/plume/mint/quote', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ wallet: state.address, amountUsdc: String(amountUsdc) }),
+  })
+
+// Settled: Plume's final status, a Solana failure of the mint (the fee was not taken), or a hold the server has lost. A
+// fee being sent or dropped does not settle it: Plume's status still decides.
+export const plumeMintSettled = (record) =>
+  record?.stage === 'sent' &&
+  (['completed', 'refunded', 'failed'].includes(record.status) ||
+    ['failed', 'expired', 'unconfirmed'].includes(record.solanaMint) ||
+    record.feeState === 'unknown')
+
+// On load: an unsigned request past its window is dropped; a request that was being sent is unknown until dismissed.
+export function reconcilePlumeMint() {
+  const record = persistedPlumeMint()
+  if (!record) return
+  if (record.stage === 'awaiting-signature' && record.expiresAt <= Date.now()) return dismissPlumeMint()
+  if (record.stage === 'sending') return writePlumeMint({ ...record, stage: 'unknown' })
+  state.plumeMint = record
 }
 
 export async function signAndSendSwap({ built, request, outputTokenId, flow, flowAmountBaseUnits } = {}) {
@@ -2066,9 +2325,15 @@ export function start() {
     setAccount(deeplinkWallet(ret.wallet), { address: ret.address })
     event('Wallet connected', { wallet: ret.wallet, via: 'ios-app' })
   }
+  reconcilePlumeMint()
   eagerConnect()
     .then(async () => {
-      if (ret?.action === 'sign') await resumeDeeplink(ret)
+      if (
+        ret?.action === 'sign-all' ||
+        (ret?.action === 'sign' && persistedPlumeMint()?.stage === 'awaiting-signature')
+      )
+        await resumePlumeDeeplink(ret)
+      else if (ret?.action === 'sign') await resumeDeeplink(ret)
       await reconcileActivePendingTransactions()
     })
     .catch((error) => console.warn('[wallet] reconnect failed', error?.message))
@@ -2118,4 +2383,97 @@ export function useTx() {
       return true
     },
   }
+}
+
+// ---- nOPAL rounds (plan Phase 5): the lever-up sequence, one step per prompt, and the repay-and-withdraw close ----------
+// The server builds and verifies each step and records it only after it confirms on Solana (D8). The client signs what the
+// server built, relays it, and asks again. Nothing is signed for a step the server has not built.
+
+const nopalOwner = () => {
+  if (!wallet || !account?.address) throw new Error('Connect a Solana wallet to continue.')
+  return account.address
+}
+
+// The sequence on record and the wallet's position, read from the server. Resume reads this again.
+export async function loadNopalRounds() {
+  if (!account?.address) return null
+  state.nopalRounds = await api(`/api/nopal-loop/sequence?wallet=${encodeURIComponent(account.address)}`)
+  return state.nopalRounds
+}
+
+// Starts the previewed plan (US-05). Nothing is built or signed here; the first step is built by runNopalStep.
+export async function startNopalRounds({ fundingAmount, leverage, acknowledged = false } = {}) {
+  const owner = nopalOwner()
+  const reply = await api('/api/nopal-loop/start', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ wallet: owner, fundingAmount, leverage, acknowledged }),
+  })
+  state.nopalRounds = reply
+  return reply
+}
+
+// One step: `lever` (the next round's prompt), `close` (repay from balance, then withdraw), `unwind` (withdraw, redeem through
+// Plume, repay, withdraw the rest; Phase 6) or `stop`. The step is built by the server; this signs it, relays it and asks the
+// server to confirm and record it. A refused signature sends nothing.
+// A redemption (unwind steps redeem, redeem-instant, redeem-standard) moves nOPAL out of the wallet at once. It is not signed
+// until the user has confirmed the figures shown for it: without `confirmed`, or when the rebuilt redemption differs from the
+// one confirmed (a fresh quote, RISK-08), this returns { status: 'needs-confirm', redemption } and sends nothing.
+function sameRedemption(a, b) {
+  return (
+    !!a &&
+    !!b &&
+    a.mode === b.mode &&
+    a.nopal === b.nopal &&
+    a.expectedUsdc === b.expectedUsdc &&
+    a.feeUsdc === b.feeUsdc &&
+    a.settlementHours === b.settlementHours
+  )
+}
+export async function runNopalStep(mode = 'lever', { confirmed = null } = {}) {
+  if (!['lever', 'close', 'unwind', 'stop'].includes(mode)) throw new Error('Unknown nOPAL step.')
+  if (!hasActionReservationLock()) throw actionReservationLockUnavailable()
+  return withActionReservationLock(async () => {
+    if (activeLendingActionReservation || state.lendingActionBusy) throw pendingActionError()
+    const owner = nopalOwner()
+    state.lendingActionBusy = true
+    try {
+      const next = await api('/api/nopal-loop/next', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wallet: owner, mode }),
+      })
+      if (!next.tx) {
+        await loadNopalRounds()
+        return { status: next.step, ...next }
+      }
+      if (next.redemption && !sameRedemption(confirmed, next.redemption))
+        return { status: 'needs-confirm', mode, intentId: next.intentId, redemption: next.redemption }
+      if (wallet.deeplink)
+        throw new Error('This wallet cannot sign nOPAL rounds in the app. Use a wallet that supports signing here.')
+      const sign = wallet.features['solana:signTransaction']?.signTransaction
+      if (typeof sign !== 'function')
+        throw new Error('This wallet cannot sign nOPAL rounds. Use a wallet that supports signTransaction.')
+      let outputs
+      try {
+        outputs = await reauthorized(() => sign({ account, chain: CHAIN, transaction: fromBase64(next.tx) }))
+      } catch (error) {
+        if (definiteWalletRejection(error)) event('Transaction failed', { action: `nopal-${mode}`, reason: 'rejected' })
+        throw error
+      }
+      const signed = outputs?.[0]?.signedTransaction
+      if (!(signed instanceof Uint8Array)) throw new Error('The wallet did not return the signed transaction.')
+      if (account?.address !== owner) throw new Error('The connected wallet changed while the step was being signed.')
+      const sent = await api('/api/nopal-loop/send', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wallet: owner, intentId: next.intentId, tx: base64(signed) }),
+      })
+      await loadNopalRounds()
+      loadAccount(true).catch(() => {})
+      return sent
+    } finally {
+      state.lendingActionBusy = false
+    }
+  })
 }

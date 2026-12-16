@@ -1,0 +1,19 @@
+{
+  "capturedAt": "2026-12-15",
+  "source": "live Nest API, read-only quote or build",
+  "request": {
+    "method": "POST",
+    "path": "/solana/nest/redeem/quote",
+    "body": {
+      "nestVaultSlug": "nest-opal-vault",
+      "rawAmountNestToken": "100000000000"
+    }
+  },
+  "httpStatus": 400,
+  "body": {
+    "error": "Insufficient instant-redeem liquidity for USDC: redemption amount(112352518050) + fee(168781950) = requiredLiquidity 112521300000 , available 58196577500",
+    "code": "REDEMPTION_QUOTE_REJECTED",
+    "retryable": false,
+    "requestId": "cmxp0vin11owq0ms61ao14jok"
+  }
+}

@@ -16,10 +16,13 @@ import {
   compileTransaction,
   partiallySignTransaction,
   getBase64EncodedWireTransaction,
+  getAddressEncoder,
   getTransactionDecoder,
+  getTransactionEncoder,
+  signBytes,
 } from '@solana/kit'
 import { PROGRAM_ID as KLEND } from '@kamino-finance/klend-sdk'
-import { createLendingTransactionIntentStore } from './tx-intent.js'
+import { createLendingTransactionIntentStore, createSwapIntentStore } from './tx-intent.js'
 
 const require = createRequire(import.meta.url)
 const { FARMS_PROGRAM_ADDRESS } = require('@kamino-finance/farms-sdk')
@@ -247,3 +250,183 @@ assert.equal(lookups, before) // no build in the window: not even looked up
 mock.timers.reset()
 
 console.log('relay ok')
+
+// Plume (Get nOPAL and round transactions, D5): a Plume kind admits only PLUME_PROGRAMS for that kind, re-checks the
+// pre-signatures, and needs an intent of that kind. The redeem fixture has no Plume pre-signer, so a wallet-signed copy of
+// it (fee payer replaced by a key of ours, which the message then carries) is a valid plume-redeem transaction.
+const { PLUME_PROGRAMS } = await import('./plume.js')
+const { readFileSync } = await import('node:fs')
+const redeemFixture = JSON.parse(
+  readFileSync(new URL('../tests/fixtures/plume-nest-redeem-build.json', import.meta.url), 'utf8'),
+)
+const plumeWallet = await generateKeyPairSigner()
+const redeemBytes = getTransactionDecoder().decode(
+  Uint8Array.from(Buffer.from(redeemFixture.body.data.txBase64, 'base64')),
+).messageBytes
+const fromKey = getAddressEncoder().encode(address(redeemFixture.request.body.owner))
+const at = Array.from({ length: redeemBytes.length - 31 }, (_, i) => i).find((i) =>
+  fromKey.every((byte, j) => redeemBytes[i + j] === byte),
+)
+assert.notEqual(at, undefined, 'the redeem fixture carries its fee-payer key once')
+const plumeMessage = Uint8Array.from(redeemBytes)
+plumeMessage.set(getAddressEncoder().encode(plumeWallet.address), at)
+const plumeRedeemTx = Buffer.from(
+  getTransactionEncoder().encode({
+    messageBytes: plumeMessage,
+    signatures: { [plumeWallet.address]: await signBytes(plumeWallet.keyPair.privateKey, plumeMessage) },
+  }),
+).toString('base64')
+assert.equal(PLUME_PROGRAMS.redeem.has('ComputeBudget111111111111111111111111111111'), true)
+const plumeIntents = createSwapIntentStore({ ttlMs: 60_000 })
+assert.match(
+  await relayRefusal(plumeRedeemTx, plumeWallet.address, { intentKind: 'plume-redeem' }),
+  /Unknown transaction/,
+  'a Plume transaction needs a recent build here',
+)
+noteBuilt(plumeWallet.address)
+assert.match(
+  await relayRefusal(plumeRedeemTx, plumeWallet.address, {
+    intentKind: 'plume-redeem',
+    intentStore: plumeIntents,
+    requireIntent: true,
+  }),
+  /exact transaction intent is required/,
+  'no intent, no Plume relay',
+)
+const plumeIntent = plumeIntents.issue({
+  wallet: plumeWallet.address,
+  messageBytes: plumeMessage,
+  metadata: { kind: 'plume-redeem' },
+})
+assert.equal(
+  await relayRefusal(plumeRedeemTx, plumeWallet.address, {
+    intentKind: 'plume-redeem',
+    intentStore: plumeIntents,
+    intentId: plumeIntent.id,
+    requireIntent: true,
+  }),
+  null,
+  'the matching wallet-signed Plume redeem relays',
+)
+assert.match(
+  await relayRefusal(plumeRedeemTx, plumeWallet.address, {
+    intentKind: 'plume-redeem',
+    intentStore: plumeIntents,
+    intentId: plumeIntent.id,
+    requireIntent: true,
+  }),
+  /unknown or already used/i,
+  'an intent is used once',
+)
+
+// A Solana transaction with a Kamino program is not a Plume mint: Plume kinds never take RELAY_PROGRAMS.
+const kaminoBuilt = await signed(plumeWallet, [
+  ix('ComputeBudget111111111111111111111111111111'),
+  ix('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
+  ix(String(KLEND)),
+])
+noteBuilt(plumeWallet.address)
+assert.match(
+  await relayRefusal(kaminoBuilt, plumeWallet.address, {
+    intentKind: 'plume-mint',
+    intentStore: plumeIntents,
+    requireIntent: true,
+  }),
+  /not approved for it/,
+  'Kamino is not a Plume mint program, though it is a relay program',
+)
+assert.match(
+  await relayRefusal(plumeRedeemTx, plumeWallet.address, { intentKind: 'plume-unknown' }),
+  /Transaction intent is invalid/,
+  'an unknown Plume kind is refused',
+)
+assert.equal(RELAY_PROGRAMS.has(String(KLEND)), true)
+assert.equal(RELAY_PROGRAMS.size, 8, 'RELAY_PROGRAMS is unchanged by the Plume kinds')
+
+// Get nOPAL (D5, D6): a plume-mint is Plume's transaction, signed by the wallet and pre-signed by Plume's key. A changed
+// message is refused, and so is a fee intent offered for a mint. The Nysa fee is an SPL transfer: it relays on the generic
+// list, and only with its own intent.
+const mintWallet = await generateKeyPairSigner()
+const preSigner = await generateKeyPairSigner()
+const CCTP_PROGRAM = 'CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe'
+const dataIx = (program, data, signers = []) => ({
+  programAddress: address(program),
+  data: new Uint8Array(data),
+  accounts: signers.map((s) => ({ address: s.address, role: AccountRole.WRITABLE_SIGNER, signer: s })),
+})
+const mintIxs = (tail) => [
+  dataIx('ComputeBudget111111111111111111111111111111', [2, 1]),
+  dataIx(ASSOCIATED_TOKEN_PROGRAM_ADDRESS, [1], [preSigner]),
+  dataIx(CCTP_PROGRAM, tail),
+]
+const mintTx = await signed(mintWallet, mintIxs([9]), [mintWallet, preSigner])
+const mintMessage = getTransactionDecoder().decode(Uint8Array.from(Buffer.from(mintTx, 'base64'))).messageBytes
+const changedMintTx = await signed(mintWallet, mintIxs([8]), [mintWallet, preSigner])
+const mintIntents = createSwapIntentStore({ ttlMs: 60_000 })
+noteBuilt(mintWallet.address)
+
+const issued = mintIntents.issue({
+  wallet: mintWallet.address,
+  messageBytes: mintMessage,
+  metadata: { kind: 'plume-mint', groupId: 'group-1', amountBaseUnits: '999000000' },
+})
+assert.match(
+  await relayRefusal(changedMintTx, mintWallet.address, {
+    intentKind: 'plume-mint',
+    intentStore: mintIntents,
+    intentId: issued.id,
+    requireIntent: true,
+  }),
+  /changed after authorization/,
+  'a changed Plume mint message is refused against its intent',
+)
+const feeIntent = mintIntents.issue({
+  wallet: mintWallet.address,
+  messageBytes: mintMessage,
+  metadata: { kind: 'nysa-fee', groupId: 'group-1', amountBaseUnits: '1000000' },
+})
+assert.match(
+  await relayRefusal(mintTx, mintWallet.address, {
+    intentKind: 'plume-mint',
+    intentStore: mintIntents,
+    intentId: feeIntent.id,
+    requireIntent: true,
+  }),
+  /Transaction intent is invalid/,
+  'a fee intent does not authorize a mint',
+)
+const matching = mintIntents.issue({
+  wallet: mintWallet.address,
+  messageBytes: mintMessage,
+  metadata: { kind: 'plume-mint', groupId: 'group-1', amountBaseUnits: '999000000' },
+})
+assert.equal(
+  await relayRefusal(mintTx, mintWallet.address, {
+    intentKind: 'plume-mint',
+    intentStore: mintIntents,
+    intentId: matching.id,
+    requireIntent: true,
+  }),
+  null,
+  'the wallet-signed Plume mint with its matching intent relays',
+)
+
+const feeTx = await signed(mintWallet, [dataIx(TOKEN_PROGRAM_ADDRESS, [3, 0, 0, 0, 0, 0, 0, 0, 0])])
+const feeMessage = getTransactionDecoder().decode(Uint8Array.from(Buffer.from(feeTx, 'base64'))).messageBytes
+const nysaFee = mintIntents.issue({
+  wallet: mintWallet.address,
+  messageBytes: feeMessage,
+  metadata: { kind: 'nysa-fee', groupId: 'group-1', amountBaseUnits: '1000000' },
+})
+assert.equal(
+  await relayRefusal(feeTx, mintWallet.address, {
+    intentKind: 'nysa-fee',
+    intentStore: mintIntents,
+    intentId: nysaFee.id,
+    requireIntent: true,
+  }),
+  null,
+  'the wallet-signed Nysa fee relays on its own intent',
+)
+assert.equal(RELAY_PROGRAMS.size, 8, 'the Plume mint added nothing to RELAY_PROGRAMS')
+console.log('relay plume-mint ok')

@@ -159,6 +159,27 @@ export function createWalletConnectWallet(send) {
           return () => listeners.delete(fn)
         },
       },
+      // Signs each input in turn (one wallet request each); the caller sends them only after all are signed.
+      'solana:signTransaction': {
+        async signTransaction(...inputs) {
+          const p = await provider()
+          const out = []
+          for (const { account, transaction } of inputs) {
+            const res = await p.request(
+              {
+                method: 'solana_signTransaction',
+                params: { transaction: toBase64(transaction), pubkey: account.address },
+              },
+              chainOf(p.session, account.address),
+            )
+            const signed = res?.transaction
+              ? fromBase64(res.transaction)
+              : withSignature(transaction, account.address, base58Bytes(res?.signature))
+            out.push({ signedTransaction: signed })
+          }
+          return out
+        },
+      },
       'solana:signAndSendTransaction': {
         async signAndSendTransaction({ account, transaction }) {
           const p = await provider()

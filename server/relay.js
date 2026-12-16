@@ -8,6 +8,7 @@ import {
   verifySignature,
 } from '@solana/kit'
 import { isSanctioned } from './screening.js'
+import { checkPlumeTransaction, PLUME_PROGRAMS } from './plume.js'
 
 const WINDOW_MS = 10 * 60_000
 const CLOCK_SLACK_MS = 60_000 // block time vs our clock
@@ -48,11 +49,14 @@ const builtAt = (wallet) => {
   return at && Date.now() - at <= WINDOW_MS ? at : null
 }
 
-// The fee payer is screened by the route too; a co-signer only here.
+// The fee payer is screened by the route too; a co-signer only here. intentKind is the kind the intent must carry:
+// 'lending-build' (the default, lending and loops), or a Plume kind ('plume-mint', Get nOPAL). A Plume kind is checked
+// against PLUME_PROGRAMS for that kind only, with Plume's pre-signatures re-verified over the message; RELAY_PROGRAMS is
+// not consulted for it, and a Plume transaction never passes on the generic program list.
 export async function relayRefusal(
   tx,
   wallet,
-  { approvedProgramIds = [], intentStore, intentId, requireIntent = false } = {},
+  { approvedProgramIds = [], intentStore, intentId, requireIntent = false, intentKind = 'lending-build' } = {},
 ) {
   if (!builtAt(wallet)) return 'Unknown transaction, please try again'
   let messageBytes, signatures, message
@@ -73,15 +77,29 @@ export async function relayRefusal(
   }
   if (accounts.slice(0, message.header.numSignerAccounts).some(isSanctioned))
     return 'A signer of this transaction is on a sanctions list, so Nysa cannot relay it.'
-  // Program ids are always static accounts; an index past them is malformed and refused as well.
-  const approved = new Set(approvedProgramIds)
-  if (
-    message.instructions.some(
-      (ix) => !RELAY_PROGRAMS.has(accounts[ix.programAddressIndex]) && !approved.has(accounts[ix.programAddressIndex]),
+  const plumeKind = intentKind.startsWith('plume-') ? intentKind.slice('plume-'.length) : null
+  if (plumeKind) {
+    if (!Object.hasOwn(PLUME_PROGRAMS, plumeKind)) return 'Transaction intent is invalid.'
+    try {
+      await checkPlumeTransaction(plumeKind, tx, { wallet, walletSigned: true })
+    } catch (error) {
+      // A PlumeError carries the refusal for the user; anything else is not shown, only refused.
+      return error?.name === 'PlumeRefusedError' || error?.name === 'PlumeError'
+        ? error.message
+        : 'This Plume transaction cannot be relayed.'
+    }
+  } else {
+    // Program ids are always static accounts; an index past them is malformed and refused as well.
+    const approved = new Set(approvedProgramIds)
+    if (
+      message.instructions.some(
+        (ix) =>
+          !RELAY_PROGRAMS.has(accounts[ix.programAddressIndex]) && !approved.has(accounts[ix.programAddressIndex]),
+      )
     )
-  )
-    return "This transaction calls a program Nysa doesn't use, so it cannot be relayed."
-  if (requireIntent) {
+      return "This transaction calls a program Nysa doesn't use, so it cannot be relayed."
+  }
+  if (requireIntent || plumeKind) {
     if (
       typeof intentId !== 'string' ||
       !intentId ||
@@ -96,7 +114,7 @@ export async function relayRefusal(
     } catch (error) {
       return error?.message ?? 'Transaction intent is invalid.'
     }
-    if (intent?.metadata?.kind !== 'lending-build') return 'Transaction intent is invalid.'
+    if (intent?.metadata?.kind !== intentKind) return 'Transaction intent is invalid.'
   }
   return null
 }
