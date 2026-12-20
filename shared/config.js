@@ -52,6 +52,14 @@ export const TOKENS = {
     token2022: true,
     mint: 'sUSDai6Y3GxysDEtA9BVcEFTaog6UZpYUVxJiMhAKYE',
   },
+  'svm-syrupusdc': {
+    token_id: 'svm-syrupusdc',
+    name: 'syrupUSDC',
+    icon: '/tokens/syrupusdc.png',
+    decimals: 6,
+    price: 1.2,
+    mint: 'AvZZF1YaZDziPY2RCK4oJrRVrbN3mTD9NL24hPeaZeUj',
+  },
   'svm-usdc': {
     token_id: 'svm-usdc',
     name: 'USDC',
@@ -196,6 +204,11 @@ export const OTHER_MARKETS = [
     kaminoMarket: 'HMNm3ZrAvG4zKVv5zpMDA6DKduc612156RUsdAAZf4TC',
     name: 'Plume Vaults Market',
     collateral: ['svm-nopal'],
+  },
+  {
+    kaminoMarket: '6WEGfej9B9wjxRs6t4BYpb9iCXd8CpTpJ8fVSNzHCC5y',
+    name: 'Maple Market',
+    collateral: ['svm-syrupusdc'],
   },
 ]
 
