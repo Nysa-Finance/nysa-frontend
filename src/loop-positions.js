@@ -54,6 +54,21 @@ export function loopPortfolioTotals(positions = [], prices = {}, rates = {}) {
   }
 }
 
+// A token that earns through its price (USDY) shows 0 as Kamino's supply rate: its own yield is added here.
+export function reservesWithYield(reserves = {}, yields = {}) {
+  const withYield = ([id, reserve]) => [id, { ...reserve, supplyAPR: reserve.supplyAPR + (yields[id] ?? 0) }]
+  return Object.fromEntries(
+    Object.entries(reserves).map(([market, tokens]) => [
+      market,
+      Object.fromEntries(Object.entries(tokens).map(withYield)),
+    ]),
+  )
+}
+
+// On your own money (deposits minus debt), like the loops' Net APY and Kamino's; null when none is left.
+export const netApyOnEquity = (earnedUsd, suppliedUsd, borrowedUsd) =>
+  suppliedUsd > borrowedUsd ? earnedUsd / (suppliedUsd - borrowedUsd) : null
+
 // Unknown health stays distinct from an infinite factor, which means no debt at all.
 export function portfolioHealthFactor(loanHealthFactors = [], loopTotals = {}) {
   if (loopTotals.healthFactorKnown === false) return null

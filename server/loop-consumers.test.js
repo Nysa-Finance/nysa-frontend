@@ -7,7 +7,9 @@ import { evaluateLoopActionReadiness, LOOP_ALLOWED_MARKET_IDS, LOOP_POSITION_MAR
 import {
   loopPortfolioTotals,
   loopPositionFullyClosed,
+  netApyOnEquity,
   portfolioHealthFactor,
+  reservesWithYield,
   selectedLoopCloseReadiness,
 } from '../src/loop-positions.js'
 import { snapshotPoints } from '../shared/points.js'
@@ -79,6 +81,20 @@ assert.equal(totals.suppliedUsd, 154, 'each obligation contributes collateral on
 assert.equal(totals.borrowedUsd, 80)
 assert.equal(totals.healthFactor, 1.8)
 assert.equal(loopPortfolioTotals([], {}).suppliedUsd, 0)
+const rates = { 'sol-usdy-usdc': { 'svm-usdy': { supplyAPR: 0 }, 'svm-usdc': { supplyAPR: 1, borrowAPR: 2 } } }
+const earning = loopPortfolioTotals(
+  [first],
+  { 'svm-usdy': 1.1, 'svm-usdc': 1 },
+  reservesWithYield(rates, { 'svm-usdy': 5 }),
+)
+assert.ok(
+  Math.abs(earning.netAprUsd - (110 * 5 - 60 * 2)) < 1e-9,
+  "USDY's own yield counts, not only the debt's interest",
+)
+assert.ok(Math.abs(netApyOnEquity(earning.netAprUsd, 110, 60) - 8.6) < 1e-9, 'Net APY is on deposits minus debt')
+assert.equal(netApyOnEquity(5, 100, 100), null, 'no money of your own left: no rate')
+assert.equal(netApyOnEquity(0, 0, 0), null)
+assert.equal(rates['sol-usdy-usdc']['svm-usdy'].supplyAPR, 0, 'the market data itself is not changed')
 const unknownDebtHealth = loopPortfolioTotals([{ ...second, healthFactor: null }], { 'svm-usdy': 1.1, 'svm-usdc': 1 })
 assert.equal(unknownDebtHealth.healthFactor, null)
 assert.equal(unknownDebtHealth.healthFactorKnown, false, 'active debt with missing HF remains explicitly unknown')

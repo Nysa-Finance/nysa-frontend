@@ -3,25 +3,38 @@ import { event } from '../analytics.js'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { state, rowOf, priceOf, loadPoints, myPoints, riskOf, claimRewards, useTx } from '../store.js'
-import { LIVE, LOOP_ENABLED, VAULTS, tok, tokensOf } from '../../shared/config.js'
+import { LIVE, LOOPS, LOOP_ENABLED, VAULTS, tok, tokensOf } from '../../shared/config.js'
 import { usd, pct, amt, hfText as hfFmt, hfColor as hfTone } from '../../shared/format.js'
 import { healthFactor } from '../../shared/finance.js'
 import TokenIcon from '../components/TokenIcon.vue'
 import FarmPointsModal from '../components/FarmPointsModal.vue'
 import TxProgress from '../components/TxProgress.vue'
-import { loopPortfolioTotals, portfolioHealthFactor } from '../loop-positions.js'
+import { loopPortfolioTotals, netApyOnEquity, portfolioHealthFactor, reservesWithYield } from '../loop-positions.js'
 
 const router = useRouter()
 const view = ref('deposits')
 const on = computed(() => !!state.address)
 const loopPositions = computed(() => state.loopPositions ?? [])
+// What USDY and the like earn through their price, by token id, as the Loop page shows it.
+const yields = ref({})
+async function loadYields() {
+  try {
+    const { strategies } = await (await fetch('/api/loop-strategies')).json()
+    yields.value = Object.fromEntries(
+      strategies.map((s) => [s.pair.collateral, s.carry?.assumptions?.collateralNativeApyPct]),
+    )
+  } catch {
+    // Net APY stays "—" for whoever holds one of these tokens
+  }
+}
+const rates = computed(() => reservesWithYield(state.reserves, yields.value))
 const loopTotals = computed(() =>
   loopPortfolioTotals(
     loopPositions.value,
     Object.fromEntries(
       loopPositions.value.flatMap((p) => [p.collateral.tokenId, p.liability.tokenId]).map((id) => [id, priceOf(id)]),
     ),
-    state.reserves,
+    rates.value,
   ),
 )
 
@@ -42,7 +55,7 @@ const deposits = computed(() =>
     .map((d) => ({
       ...d,
       usd: d.units * priceOf(d.t.token_id),
-      apr: rowOf(d.m, d.t.token_id)?.reserve.supplyAPR ?? 0,
+      apr: rates.value[d.m.id]?.[d.t.token_id]?.supplyAPR ?? 0,
     })),
 )
 const loans = computed(() =>
@@ -78,14 +91,18 @@ const supplied = computed(
 )
 const directLending = computed(() => deposits.value.filter((d) => d.m.loans.includes(d.t.token_id)))
 const borrowed = computed(() => loans.value.reduce((s, l) => s + l.usd, 0) + loopTotals.value.borrowedUsd)
+const yieldUnknown = computed(() => {
+  const held = [...deposits.value.map((d) => d.t.token_id), ...loopPositions.value.map((p) => p.collateral.tokenId)]
+  return LOOPS.some((l) => l.priceYield && held.includes(l.collateral) && yields.value[l.collateral] == null)
+})
 const netApy = computed(() => {
-  if (!supplied.value) return null
+  if (yieldUnknown.value) return null
   const earn =
     deposits.value.reduce((s, d) => s + d.usd * d.apr, 0) +
     vaultDeposits.value.reduce((s, d) => s + d.usd * d.apr, 0) -
     loans.value.reduce((s, l) => s + l.usd * l.apr, 0) +
     loopTotals.value.netAprUsd
-  return earn / supplied.value
+  return netApyOnEquity(earn, supplied.value, borrowed.value)
 })
 const hf = computed(() =>
   portfolioHealthFactor(
@@ -101,7 +118,10 @@ function openPoints() {
   event('Farm Points opened', { from: 'portfolio' })
 }
 const points = computed(myPoints)
-onMounted(loadPoints)
+onMounted(() => {
+  loadPoints()
+  loadYields()
+})
 const go = (m, mode, tab, asset) =>
   router.push({ name: 'market-detail', params: { id: m.id }, query: { mode, tab, asset } })
 const goVault = (v, tab) => router.push({ name: 'vault', params: { id: v.id }, query: { tab } })
