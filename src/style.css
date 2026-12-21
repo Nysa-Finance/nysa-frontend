@@ -760,6 +760,29 @@ input[type='checkbox']:disabled {
 .n-kv .v.accent {
   color: var(--n-pink);
 }
+/* A "+ Details" fold inside a panel (native <details>) */
+.n-more {
+  margin-top: 12px;
+  color: var(--n-text-3);
+  font-size: 13px;
+}
+.n-more summary {
+  cursor: pointer;
+  list-style: none;
+}
+.n-more summary::-webkit-details-marker {
+  display: none;
+}
+.n-more summary::before {
+  content: '+ ';
+  color: var(--n-pink);
+}
+.n-more[open] summary::before {
+  content: '− ';
+}
+.n-more .n-kv {
+  margin-top: 8px;
+}
 .n-rule {
   border-top: 1px solid var(--n-line);
 }
@@ -1272,6 +1295,9 @@ input[type='checkbox']:disabled {
     color: var(--n-text-3);
     font-weight: 400;
     flex-shrink: 0;
+  }
+  .n-tr > .n-cell:not([data-label])::before {
+    display: none;
   }
   .n-tr > .n-cell:empty {
     display: none;

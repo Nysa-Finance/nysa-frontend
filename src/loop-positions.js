@@ -1,4 +1,5 @@
 import { loopByMarket } from '../shared/config.js'
+import { healthFactor } from '../shared/finance.js'
 
 // Multiply positions stay separate from the vanilla and vault totals: no token-key collisions.
 // `rates` by market id, then token id (a token borrowed in two markets has two rates).
@@ -51,6 +52,33 @@ export function loopPortfolioTotals(positions = [], prices = {}, rates = {}) {
     netAprUsd,
     healthFactor: hasUnknownHealth ? null : healthFactor,
     healthFactorKnown: !hasActiveDebt || !hasUnknownHealth,
+  }
+}
+
+// One open loop as the Loop page and Portfolio both show it. `hold` (what the collateral earns) and `borrow` are yearly
+// percentages, null when unknown; `fall` is how far the collateral's price can drop, in %, before liquidation.
+export function loopPositionView(position, { collateralPrice, debtPrice, hold, borrow, liqLtv }) {
+  const coll = Number(position.collateral.amount)
+  const collUsd = coll * collateralPrice
+  const debtUsd = Number(position.liability.amount) * debtPrice
+  const net = collUsd - debtUsd
+  const hf = healthFactor(collUsd, liqLtv, debtUsd)
+  const netApy = net > 0 && hold != null && borrow != null ? (hold * collUsd - borrow * debtUsd) / net : null
+  return {
+    coll,
+    collUsd,
+    debtUsd,
+    net,
+    leverage: net > 0 ? collUsd / net : null,
+    netApy,
+    monthlyUsd: netApy == null ? null : (net * netApy) / 1200,
+    borrow,
+    collateralPrice,
+    liqPrice: debtUsd > 0 ? collateralPrice / hf : null,
+    fall: (1 - 1 / hf) * 100,
+    hf,
+    ltv: collUsd > 0 ? (debtUsd / collUsd) * 100 : 0,
+    liqLtv,
   }
 }
 

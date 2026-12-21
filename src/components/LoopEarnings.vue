@@ -3,6 +3,7 @@
 import { TOKENS } from '../../shared/config.js'
 import { pct, usdFull, hfText, healthLevel } from '../../shared/format.js'
 import { formatBaseUnits } from '../../shared/swap-fees.js'
+import LtvBar from './LtvBar.vue'
 
 const props = defineProps({
   loop: { type: Object, required: true },
@@ -60,14 +61,7 @@ const quotedFees = () => (props.quote?.fees ?? []).filter((f) => f.bps)
         <span class="k">Health</span
         ><span class="n-chip" :class="healthLevel(est.hf)[0]">{{ healthLevel(est.hf)[1] }}</span>
       </div>
-      <div class="bar" aria-hidden="true">
-        <span class="lim" :style="{ left: `${liqLtv}%` }"></span
-        ><span class="mark" :style="{ left: `${est.ltv}%` }"></span>
-      </div>
-      <div class="bar-l">
-        <span>LTV {{ pct(est.ltv, 1) }}</span
-        ><span>liquidation {{ pct(liqLtv, 0) }}</span>
-      </div>
+      <LtvBar :ltv="est.ltv" :liq-ltv="liqLtv" />
     </div>
     <div class="rows last">
       <div v-if="feeBps" class="n-kv">
@@ -82,7 +76,7 @@ const quotedFees = () => (props.quote?.fees ?? []).filter((f) => f.bps)
         ><span class="v">{{ usdFull(Math.max(0, quote.knownCostsTotalUsd - (quote.feeTotalUsd ?? 0))) }}</span>
       </div>
     </div>
-    <details class="more">
+    <details class="n-more">
       <summary>Details</summary>
       <div class="n-kv">
         <span class="k">Health factor</span><span class="v">{{ hfText(est.hf) }}</span>
@@ -166,65 +160,10 @@ const quotedFees = () => (props.quote?.fees ?? []).filter((f) => f.bps)
   color: var(--n-red);
   border-color: #ff5d5d66;
 }
-.bar {
-  position: relative;
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--n-green) 0%, var(--n-green) 45%, var(--n-amber) 70%, var(--n-red) 100%);
-  margin: 6px 0 0;
-  opacity: 0.85;
-}
-.bar .mark {
-  position: absolute;
-  top: -5px;
-  width: 3px;
-  height: 16px;
-  border-radius: 2px;
-  background: #fff;
-  transform: translateX(-50%);
-  transition: left 0.2s;
-}
-.bar .lim {
-  position: absolute;
-  top: -3px;
-  width: 1px;
-  height: 12px;
-  background: #fff8;
-}
-.bar-l {
-  display: flex;
-  justify-content: space-between;
-  color: var(--n-text-4);
-  font-size: 12px;
-}
 .fee-note {
   margin: 0;
   padding: 6px 0;
   color: var(--n-text-3);
   font-size: 12px;
-}
-.more {
-  margin-top: 12px;
-  color: var(--n-text-3);
-  font-size: 13px;
-}
-.more summary {
-  cursor: pointer;
-  list-style: none;
-}
-.more summary::before {
-  content: '+ ';
-  color: var(--n-pink);
-}
-.more[open] summary::before {
-  content: '− ';
-}
-.more .n-kv {
-  margin-top: 8px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .bar .mark {
-    transition: none;
-  }
 }
 </style>
