@@ -3,13 +3,28 @@ import { event } from '../analytics.js'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { state, rowOf, priceOf, loadPoints, myPoints, riskOf, claimRewards, useTx } from '../store.js'
-import { LIVE, LOOPS, LOOP_ENABLED, VAULTS, tok, tokensOf } from '../../shared/config.js'
-import { usd, pct, amt, hfText as hfFmt, hfColor as hfTone } from '../../shared/format.js'
+import { LIVE, LOOPS, LOOP_ENABLED, VAULTS, loopByMarket, loopMarket, tok, tokensOf } from '../../shared/config.js'
+import {
+  usd,
+  usdFull,
+  pct,
+  amt,
+  hfText as hfFmt,
+  hfColor as hfTone,
+  healthLevel,
+  leverageText,
+} from '../../shared/format.js'
 import { healthFactor } from '../../shared/finance.js'
 import TokenIcon from '../components/TokenIcon.vue'
 import FarmPointsModal from '../components/FarmPointsModal.vue'
 import TxProgress from '../components/TxProgress.vue'
-import { loopPortfolioTotals, netApyOnEquity, portfolioHealthFactor, reservesWithYield } from '../loop-positions.js'
+import {
+  loopPortfolioTotals,
+  loopPositionView,
+  netApyOnEquity,
+  portfolioHealthFactor,
+  reservesWithYield,
+} from '../loop-positions.js'
 
 const router = useRouter()
 const view = ref('deposits')
@@ -36,6 +51,22 @@ const loopTotals = computed(() =>
     ),
     rates.value,
   ),
+)
+const loops = computed(() =>
+  loopPositions.value.map((position) => {
+    const loop = loopByMarket(position.market.id)
+    const market = rates.value[loop.market]
+    const pair = loopMarket(loop).pairs.find((p) => p.collateral === loop.collateral)
+    const yieldMissing = loop.priceYield && yields.value[loop.collateral] == null
+    const live = loopPositionView(position, {
+      collateralPrice: priceOf(loop.collateral),
+      debtPrice: priceOf(loop.debt),
+      hold: yieldMissing ? null : market?.[loop.collateral]?.supplyAPR,
+      borrow: market?.[loop.debt]?.borrowAPR,
+      liqLtv: riskOf(loopMarket(loop), pair).liqLtv,
+    })
+    return { position, t: tok(loop.collateral), live }
+  }),
 )
 
 const vaultDeposits = computed(() =>
@@ -163,45 +194,44 @@ const claim = (m) => runClaim([{ label: 'Claim rewards', run: () => claimRewards
     </div>
   </div>
 
-  <section v-if="on && loopPositions.length" class="n-panel loop-position-panel">
-    <div class="loop-heading">
-      <div>
-        <h2>Loop positions</h2>
-        <p class="n-muted">Loop collateral and debt stay separate from your deposits and loans.</p>
-      </div>
-      <span class="n-chip">{{ loopPositions.length }} identified</span>
+  <section v-if="on && loops.length" class="loops">
+    <div class="loops-h">
+      <h2 class="n-h2">Loop positions</h2>
+      <span class="n-num">{{ usdFull(loopTotals.suppliedUsd - loopTotals.borrowedUsd) }} net value</span>
     </div>
-    <div v-for="position in loopPositions" :key="position.id" class="loop-position-row">
-      <div>
-        <div class="loop-market">{{ position.market.name }}</div>
-        <div class="n-muted">
-          Loop · {{ position.obligation.address.slice(0, 6) }}…{{ position.obligation.address.slice(-4) }}
+    <div class="n-table">
+      <div class="n-thead lp-grid">
+        <div>Loop</div>
+        <div>Net value</div>
+        <div>Net APY</div>
+        <div>Liquidation price</div>
+        <div />
+      </div>
+      <div v-for="{ position, t, live } in loops" :key="position.id" class="n-tr lp-grid">
+        <div class="n-cell">
+          <div class="n-asset">
+            <TokenIcon :token="t" size="sm" />{{ t.name }} loop
+            <span v-if="live.leverage" class="n-chip">{{ leverageText(live.leverage) }}</span>
+          </div>
         </div>
-      </div>
-      <div>
-        <div class="loop-label">Collateral</div>
-        <div class="n-num">
-          {{ amt(Number(position.collateral.amount), 4) }}
-          {{ tok(position.collateral.tokenId)?.name ?? position.collateral.tokenId }}
+        <div class="n-cell n-num" data-label="Net value">{{ usdFull(live.net) }}</div>
+        <div class="n-cell n-num apy" :class="live.netApy < 0 ? 'neg' : 'up'" data-label="Net APY">
+          {{ pct(live.netApy) }}
         </div>
-        <div class="n-muted">{{ usd(Number(position.collateral.amount) * priceOf(position.collateral.tokenId)) }}</div>
-      </div>
-      <div>
-        <div class="loop-label">Debt</div>
-        <div class="n-num">
-          {{ amt(Number(position.liability.amount), 4) }}
-          {{ tok(position.liability.tokenId)?.name ?? position.liability.tokenId }}
+        <div class="n-cell n-num" data-label="Liquidation price">
+          <div v-if="live.liqPrice" class="liq">
+            ${{ live.liqPrice.toFixed(4) }}
+            <div class="fall" :class="healthLevel(live.hf)[0]">
+              {{ live.fall > 0 ? `${pct(live.fall, 1)} below today's price` : 'Can be liquidated now' }}
+            </div>
+          </div>
+          <span v-else>—</span>
         </div>
-        <div class="n-muted">{{ usd(Number(position.liability.amount) * priceOf(position.liability.tokenId)) }}</div>
-      </div>
-      <div>
-        <div class="loop-label">Health factor</div>
-        <div class="n-num">{{ position.healthFactor == null ? '—' : position.healthFactor.toFixed(2) }}</div>
-      </div>
-      <div>
-        <button v-if="LOOP_ENABLED || state.loopVisible" class="n-btn-sm ghost" @click="manageLoop(position)">
-          Manage in Loop
-        </button>
+        <div class="n-cell n-actions">
+          <button v-if="LOOP_ENABLED || state.loopVisible" class="n-btn-sm ghost" @click="manageLoop(position)">
+            Manage
+          </button>
+        </div>
       </div>
     </div>
   </section>
@@ -330,52 +360,47 @@ const claim = (m) => runClaim([{ label: 'Claim rewards', run: () => claimRewards
 .swap-portfolio-cta {
   line-height: 1.6;
 }
-.loop-position-panel {
-  margin: 22px 0;
+.loops {
+  margin-bottom: 34px;
 }
-.loop-heading {
+.loops-h {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 16px;
-  margin-bottom: 12px;
 }
-.loop-heading h2 {
-  margin: 0 0 6px;
-  font-size: 18px;
+.loops-h .n-num {
+  color: var(--n-text-3);
+  font-size: 14px;
 }
-.loop-heading p {
-  margin: 0;
+.lp-grid {
+  grid-template-columns: 1.6fr 1fr 1fr 1.3fr 100px;
 }
-.loop-position-row {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr 1fr 0.7fr auto;
-  gap: 16px;
-  align-items: center;
-  padding: 14px 0;
-  border-top: 1px solid var(--n-border);
+.lp-grid .n-chip {
+  font-weight: 400;
 }
-.loop-market {
+.apy {
   font-weight: 600;
 }
-.loop-label {
-  margin-bottom: 5px;
-  color: var(--n-text-3);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+.up {
+  color: var(--n-green);
 }
-.loop-unavailable {
-  margin: 8px 0 0;
-  color: var(--n-text-3);
+.neg {
+  color: var(--n-red);
+}
+.fall {
+  color: var(--n-text-4);
   font-size: 12px;
 }
-@media (max-width: 760px) {
-  .loop-position-row {
-    grid-template-columns: 1fr 1fr;
-  }
-  .loop-position-row > :first-child {
-    grid-column: 1 / -1;
+.fall.warn {
+  color: var(--n-amber);
+}
+.fall.bad {
+  color: var(--n-red);
+}
+@media (max-width: 860px) {
+  .liq {
+    text-align: right;
   }
 }
 </style>

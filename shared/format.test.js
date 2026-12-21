@@ -33,5 +33,9 @@ assert.equal(num('586,985732'), 586.985732)
 assert.equal(num(' 0.5 '), 0.5)
 for (const bad of ['1.000,5', '1,000.5', 'abc', '-3', '', null]) assert.equal(num(bad), 0, String(bad))
 assert.deepEqual([leverageText(3), leverageText(2.5), leverageText(1.75)], ['3.0×', '2.5×', '1.75×'])
-assert.deepEqual([healthLevel(2)[1], healthLevel(1.5)[1], healthLevel(1.1)[1]], ['Safe', 'Medium', 'Risky'])
+// 1.18 falls 15.3%, 1.17 14.5%, 1.09 8.3%, 1.08 7.4%; no debt can't be liquidated
+assert.deepEqual(
+  [Infinity, 1.18, 1.17, 1.09, 1.08, 0.9].map((hf) => healthLevel(hf)[1]),
+  ['Safe', 'Safe', 'Medium', 'Medium', 'Risky', 'Risky'],
+)
 console.log('format ok')

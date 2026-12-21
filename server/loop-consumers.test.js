@@ -6,6 +6,7 @@ import { indexedPositionSummary, loopPositionIdentity, recordIndexedObligation }
 import { evaluateLoopActionReadiness, LOOP_ALLOWED_MARKET_IDS, LOOP_POSITION_MARKET_IDS } from './strategy.js'
 import {
   loopPortfolioTotals,
+  loopPositionView,
   loopPositionFullyClosed,
   netApyOnEquity,
   portfolioHealthFactor,
@@ -95,6 +96,19 @@ assert.ok(Math.abs(netApyOnEquity(earning.netAprUsd, 110, 60) - 8.6) < 1e-9, 'Ne
 assert.equal(netApyOnEquity(5, 100, 100), null, 'no money of your own left: no rate')
 assert.equal(netApyOnEquity(0, 0, 0), null)
 assert.equal(rates['sol-usdy-usdc']['svm-usdy'].supplyAPR, 0, 'the market data itself is not changed')
+// 100 USDY at $1.10 against $60, liquidated at 80% LTV
+const market = { collateralPrice: 1.1, debtPrice: 1, hold: 5, borrow: 2, liqLtv: 80 }
+const shown = loopPositionView(first, market)
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`)
+near(shown.net, 50)
+near(shown.leverage, 2.2)
+near(shown.netApy, 8.6) // (110 × 5% − 60 × 2%) / 50
+near(shown.monthlyUsd, 4.3 / 12)
+near(shown.liqPrice, 0.75) // 60 / (100 × 80%)
+near(shown.fall, (1 - 0.75 / 1.1) * 100)
+assert.equal(loopPositionView(first, { ...market, hold: null }).netApy, null, 'an unknown yield is not a zero yield')
+const debtFree = loopPositionView({ ...first, liability: { ...first.liability, amount: '0' } }, market)
+assert.deepEqual([debtFree.liqPrice, debtFree.hf], [null, Infinity], 'no debt, no liquidation price')
 const unknownDebtHealth = loopPortfolioTotals([{ ...second, healthFactor: null }], { 'svm-usdy': 1.1, 'svm-usdc': 1 })
 assert.equal(unknownDebtHealth.healthFactor, null)
 assert.equal(unknownDebtHealth.healthFactorKnown, false, 'active debt with missing HF remains explicitly unknown')

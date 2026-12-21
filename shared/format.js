@@ -109,9 +109,10 @@ export function dur(sec) {
 // "3.0×", "2.5×", "1.75×": a leverage multiple with one or two decimals.
 export const leverageText = (value) => `${Number(value).toFixed(2).replace(/0$/, '')}×`
 
-// A health factor's chip: class and label.
+// A loop's risk chip, class and label, by how far its collateral can fall before liquidation: 1 − 1/health factor.
 export function healthLevel(hf) {
-  if (hf >= 1.8) return ['ok', 'Safe']
-  if (hf >= 1.3) return ['warn', 'Medium']
+  const fall = 1 - 1 / hf
+  if (fall >= 0.15) return ['ok', 'Safe']
+  if (fall >= 0.08) return ['warn', 'Medium']
   return ['bad', 'Risky']
 }

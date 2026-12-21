@@ -6,7 +6,7 @@ import { LOOP_ENABLED, LOOPS, loopById, loopByMarket, loopMarket, swapTokens, to
 import { amt, pct, usd, num, cleanAmount, leverageText as lev } from '../../shared/format.js'
 import { floorTo } from '../../shared/finance.js'
 import { loopPreviewRequestMatches } from '../loop-preview-request.js'
-import { selectedLoopCloseReadiness } from '../loop-positions.js'
+import { loopPositionView, selectedLoopCloseReadiness } from '../loop-positions.js'
 import TokenIcon from '../components/TokenIcon.vue'
 import LoopTable from '../components/LoopTable.vue'
 import LoopPositionCard from '../components/LoopPositionCard.vue'
@@ -460,19 +460,15 @@ const quoteAge = computed(() =>
 const positionView = (position) => {
   const loopConfig = loopByMarket(position.market.id)
   const rates = ratesOf(loopConfig)
-  const coll = Number(position.collateral.amount)
-  const collUsd = coll * priceOf(position.collateral.tokenId)
-  const debtUsd = Number(position.liability.amount) * priceOf(position.liability.tokenId)
-  const net = collUsd - debtUsd
   const fullClose = strategyOf(loopConfig)?.actions?.fullClose ?? null
   return {
-    net,
-    coll,
-    leverage: net > 0 ? collUsd / net : null,
-    netApy: net > 0 && rates.borrow != null ? (rates.hold * collUsd - rates.borrow * debtUsd) / net : null,
-    liqPrice: coll > 0 ? debtUsd / (coll * (liqLtvOf(loopConfig) / 100)) : null,
-    hf: Number(position.healthFactor),
-    ltv: collUsd > 0 ? (debtUsd / collUsd) * 100 : 0,
+    ...loopPositionView(position, {
+      collateralPrice: priceOf(position.collateral.tokenId),
+      debtPrice: priceOf(position.liability.tokenId),
+      hold: loopConfig.priceYield && rates.native == null ? null : rates.hold,
+      borrow: rates.borrow,
+      liqLtv: liqLtvOf(loopConfig),
+    }),
     readiness: selectedLoopCloseReadiness(fullClose, position, state.address, state.loopPositionReadStatus),
   }
 }
@@ -659,7 +655,7 @@ onMounted(() => {
         <p v-if="state.address && amount > 0" class="fresh" aria-live="polite">
           {{ loading ? 'Updating quote…' : quoteAge != null ? `Quote updated ${quoteAge}s ago` : '' }}
         </p>
-        <details v-if="quoted && entryBlockers.length" class="more">
+        <details v-if="quoted && entryBlockers.length" class="n-more">
           <summary>Why</summary>
           <ul>
             <li v-for="reason in entryBlockers" :key="reason.code + reason.message">{{ reason.message }}</li>
@@ -926,23 +922,7 @@ onMounted(() => {
   font-size: 13px;
   text-align: center;
 }
-.more {
-  margin-top: 12px;
-  color: var(--n-text-3);
-  font-size: 13px;
-}
-.more summary {
-  cursor: pointer;
-  list-style: none;
-}
-.more summary::before {
-  content: '+ ';
-  color: var(--n-pink);
-}
-.more[open] summary::before {
-  content: '− ';
-}
-.more ul {
+.n-more ul {
   margin: 8px 0 0 18px;
   display: grid;
   gap: 4px;
@@ -956,6 +936,10 @@ onMounted(() => {
   }
 }
 @media (max-width: 860px) {
+  .seg-center button {
+    padding: 8px 10px;
+    white-space: nowrap;
+  }
   .detail {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'head' 'side' 'body';
