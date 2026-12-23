@@ -228,7 +228,8 @@ share, utilization and APY; its **exposure** (the markets it is allocated to and
 - `/borrow/:id` is a market's borrow page (risk parameters, rate model, addresses, due diligence). `?mode=withdraw`
   withdraws collateral, or USDC lent to the market directly before the vaults (Portfolio links there).
 - Shares staked in the vault farm (Kamino's UI stakes deposits there) count everywhere: Portfolio, Farm Points,
-  Analytics (`vaultShares` in `server/account.js`), and `vault-withdraw` unstakes them in the same transaction.
+  Analytics (`vaultShares` in `server/account.js`), and `vault-withdraw` unstakes them in the same transaction, or in one
+  before it (`final: false`) when both don't fit: withdrawing all does not.
 - Old links redirect: `/` and `/lend` → `/earn`, `/market/:id?mode=lend` → the vault, other `/market/:id` → `/borrow/:id`.
 Covered by `npm run test:e2e` (deposit + invest, withdraw all, staked shares).
 

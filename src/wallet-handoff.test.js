@@ -220,7 +220,7 @@ assert.ok(
   'the unresolved economic signature remains visible beside setup recovery',
 )
 assert.ok(
-  stackedCards.some((node) => textOf(node).includes('Account setup confirmed')),
+  stackedCards.some((node) => textOf(node).includes('Step 1 of 2 confirmed')),
   'the separate setup recovery card remains visible',
 )
 assert.ok(

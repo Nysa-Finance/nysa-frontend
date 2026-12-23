@@ -580,12 +580,12 @@ async function vaultAction(kind, owner, v, amount, all) {
     staked > 0 ? (farm?.state ?? null) : null,
     null,
   )
-  return {
-    ...(await simulated(
-      await compile(owner, [...w.unstakeFromFarmIfNeededIxs, ...w.withdrawIxs, ...w.postWithdrawIxs], luts),
-    )),
-    final: true,
-  }
+  const unstake = w.unstakeFromFarmIfNeededIxs
+  const whole = await compile(owner, [...unstake, ...w.withdrawIxs, ...w.postWithdrawIxs], luts)
+  // Too big with the unstake: that goes first, on its own. The next build finds the shares in the wallet.
+  if (unstake.length && whole.size > TRANSACTION_SIZE_LIMIT)
+    return { ...(await simulated(await compile(owner, unstake, luts))), final: false }
+  return { ...(await simulated(whole)), final: true }
 }
 
 async function build({

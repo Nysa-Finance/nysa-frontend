@@ -122,10 +122,10 @@ async function checkLocalExpiry() {
       </div>
     </div>
     <div v-if="state.lendingSetupRecovery" class="ho error" role="status">
-      <div class="ho-label">Account setup confirmed</div>
+      <div class="ho-label">Step 1 of 2 confirmed</div>
       <div class="ho-msg">Resume the requested action, or cancel it.</div>
       <div v-if="state.address !== state.lendingSetupRecovery.wallet" class="ho-msg">
-        Reconnect the wallet that confirmed this setup before resuming.
+        Reconnect the wallet that confirmed it before resuming.
       </div>
       <div class="ho-actions">
         <button

@@ -44,17 +44,17 @@ const { refreshMarket, getVault, getSnapshot } = await import('../../server/mark
 const { buildTx, txStatus } = await import('../../server/tx.js')
 const { vaultClient } = await import('../../server/vault.js')
 const { getAccount } = await import('../../server/account.js')
-const { TOKENS, VAULTS } = await import('../../shared/config.js')
+const { MARKETS, TOKENS, VAULTS } = await import('../../shared/config.js')
 const { underLimit } = await import('../../shared/finance.js')
 const USDY = TOKENS['svm-usdy'], USDC = TOKENS['svm-usdc'], MARKET = 'sol-usdy-usdc', VAULT = VAULTS[0].id
 
 // Oracle prices stop updating in a fork: give each reserve a long max price age, or Kamino refuses the stale prices.
-for (const t of Object.values(TOKENS)) {
-  const { value } = await rpc.getAccountInfo(address(t.reserve), { encoding: 'base64' }).send()
+for (const reserve of MARKETS.flatMap((m) => Object.values(m.reserves))) {
+  const { value } = await rpc.getAccountInfo(address(reserve), { encoding: 'base64' }).send()
   const d = Buffer.from(value.data[0], 'base64'), CONFIG = 8 + 4848, TOKEN_INFO = CONFIG + 176
   d.writeBigUInt64LE(10n ** 9n, TOKEN_INFO + 64) // maxAgePriceSeconds
   d.writeBigUInt64LE(10n ** 9n, TOKEN_INFO + 72) // maxAgeTwapSeconds
-  await call('surfnet_setAccount', [t.reserve, { data: d.toString('hex') }])
+  await call('surfnet_setAccount', [reserve, { data: d.toString('hex') }])
 }
 // A refresh logs its errors and keeps the old data (the fork's upstream can fail a read): retry until one succeeds.
 async function refresh() {
@@ -108,16 +108,16 @@ console.log('Market: supply USDY, borrow USDC, repay, withdraw')
 {
   const w = await wallet({ usdy: 100, usdc: 10 })
   await act(w, { kind: 'deposit', market: MARKET, token: 'svm-usdy', amount: 50 })
-  close((await account(w)).positions['svm-usdy'].supplied, 50, 1e-5, 'USDY supplied')
+  close((await account(w)).positions[MARKET]['svm-usdy'].supplied, 50, 1e-5, 'USDY supplied')
   await act(w, { kind: 'borrow', market: MARKET, token: 'svm-usdc', amount: 5 })
   let a = await account(w)
-  close(a.positions['svm-usdc'].borrowed, 5, 1e-3, 'USDC borrowed')
+  close(a.positions[MARKET]['svm-usdc'].borrowed, 5, 1e-3, 'USDC borrowed')
   close(a.balances['svm-usdc'], 15, 1e-6, 'wallet USDC after borrow')
   await act(w, { kind: 'repay', market: MARKET, token: 'svm-usdc', all: true })
-  assert.equal((await account(w)).positions['svm-usdc'].borrowed, 0, 'USDC debt after repay all')
+  assert.equal((await account(w)).positions[MARKET]['svm-usdc'].borrowed, 0, 'USDC debt after repay all')
   await act(w, { kind: 'withdraw', market: MARKET, token: 'svm-usdy', all: true })
   a = await account(w)
-  assert.equal(a.positions['svm-usdy'].supplied, 0, 'USDY supplied after withdraw all')
+  assert.equal(a.positions[MARKET]['svm-usdy'].supplied, 0, 'USDY supplied after withdraw all')
   close(a.balances['svm-usdy'], 100, 1e-5, 'wallet USDY after withdraw all')
 }
 
@@ -125,17 +125,17 @@ console.log('Market limits: up to Kamino\'s max (less the UI margin) lands, abov
 {
   const w = await wallet({ usdy: 100, usdc: 10 })
   await act(w, { kind: 'deposit', market: MARKET, token: 'svm-usdy', amount: 50 })
-  const { maxBorrow } = (await account(w)).positions['svm-usdc']
+  const { maxBorrow } = (await account(w)).positions[MARKET]['svm-usdc']
   assert.ok(maxBorrow > 0, 'maxBorrow from Kamino')
   await assert.rejects(buildTx({ kind: 'borrow', market: MARKET, token: 'svm-usdc', amount: maxBorrow * 1.001, wallet: w.addr }), /above your borrow limit: you can borrow up to/)
   console.log(`  ✓ borrow above the max (${maxBorrow}) refused with the max`)
   await act(w, { kind: 'borrow', market: MARKET, token: 'svm-usdc', amount: underLimit(maxBorrow, USDC.decimals) })
   await act(w, { kind: 'repay', market: MARKET, token: 'svm-usdc', all: true })
   await act(w, { kind: 'borrow', market: MARKET, token: 'svm-usdc', amount: 20 })
-  const { maxWithdraw, supplied } = (await account(w)).positions['svm-usdy']
+  const { maxWithdraw, supplied } = (await account(w)).positions[MARKET]['svm-usdy']
   assert.ok(maxWithdraw > 0 && maxWithdraw < supplied, `maxWithdraw ${maxWithdraw} limited by the loan`)
-  await assert.rejects(buildTx({ kind: 'withdraw', market: MARKET, token: 'svm-usdy', amount: maxWithdraw * 1.001, wallet: w.addr }), /more than you can withdraw right now: up to/)
-  console.log(`  ✓ withdraw above the max (${maxWithdraw}) refused with the max`)
+  await assert.rejects(buildTx({ kind: 'withdraw', market: MARKET, token: 'svm-usdy', amount: maxWithdraw * 1.001, wallet: w.addr }), /exceeds the fresh free-withdrawal allowance/)
+  console.log(`  ✓ withdraw above the max (${maxWithdraw}) refused`)
   await act(w, { kind: 'withdraw', market: MARKET, token: 'svm-usdy', amount: underLimit(maxWithdraw, USDY.decimals) })
 }
 
