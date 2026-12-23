@@ -712,7 +712,7 @@ function applyActionTerminalToHandoff(pending, terminal) {
     state.handoff = {
       status: 'error',
       label,
-      error: 'Account setup confirmed. Choose Resume to sign the requested action, or Cancel to stop.',
+      error: 'Step 1 of 2 confirmed. Choose Resume to sign the requested action, or Cancel to stop.',
     }
   }
 }
@@ -1088,7 +1088,9 @@ async function deeplinkStep(
   }
   state.handoff = {
     status: 'ready',
-    label: labelOf(params) + (built.final ? '' : ' · account setup (1 of 2)'),
+    label:
+      labelOf(params) +
+      (built.final ? '' : ` · ${params.kind === 'vault-withdraw' ? 'unstake shares' : 'account setup'} (1 of 2)`),
     wallet: wallet.name,
     url: signUrl(built.tx),
   }
@@ -1467,7 +1469,7 @@ async function reconcilePendingLendingFlow() {
       state.handoff = {
         status: 'error',
         label: labelOf(pending.params),
-        error: 'Account setup confirmed. Choose Resume to sign the requested action, or Cancel to stop.',
+        error: 'Step 1 of 2 confirmed. Choose Resume to sign the requested action, or Cancel to stop.',
       }
       return
     }
