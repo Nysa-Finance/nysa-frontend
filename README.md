@@ -100,8 +100,12 @@ docker compose exec -T app node server/tx-errors.js all      # every group
 docker compose exec -T app node server/tx-errors.js <group>  # its last failures, with the program logs
 ```
 
-Not covered yet: errors only the browser sees (the wallet failing to send, confirmations that never arrive), and
-transactions whose page was closed before the outcome was read.
+Phase `browser` is what only the page sees (`src/report.js`): a wallet that fails to connect, sign or send, a confirmation
+that never arrives, a crash in our own code. The page sends the message, page, wallet app and a coarse browser name to
+`POST /api/page-error` (10 a minute per IP, 2,000 rows kept apart from the server's). Refusals by the user are never
+sent. Anyone can call that endpoint, so read those rows as claims.
+
+Not covered yet: transactions whose page was closed before the outcome was read.
 
 ## Swap fees and loop preview
 The shared backend adapter uses Jupiter V2 Build's native `platformFeeBps=10` and configured fee token account. It

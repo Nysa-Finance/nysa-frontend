@@ -1,5 +1,6 @@
 // Every transaction that failed for a reason other than the user saying no: refused while building or simulating,
-// refused while relaying, or landed and failed on-chain. One SQLite file in DATA_DIR, so it survives deploys; rows are
+// refused while relaying, landed and failed on-chain, or failed where only the page sees it (phase 'browser': anyone can
+// send those, so they are claims, not facts). One SQLite file in DATA_DIR, so it survives deploys; rows are
 // deleted after 90 days. It holds wallet addresses (a failure can't be reproduced without one), never IPs.
 //
 // Read it on the VPS (README "Transaction errors"):
@@ -16,6 +17,7 @@ import { DIR } from './storage.js'
 const DAY_MS = 86_400_000
 const KEEP_MS = 90 * DAY_MS
 const MAX_ROWS = 10_000 // with 60 lines of 200 characters at most, the file stays under ~150 MB
+const MAX_BROWSER_ROWS = 2_000 // apart, so a flood of made-up reports can't push out what the server saw
 const MAX_LOG_LINES = 60
 const MAX_BUILDS = 10_000
 const LANDING_WINDOW_MS = 10 * 60_000 // a build's blockhash expires long before
@@ -29,7 +31,7 @@ const SCHEMA = `
     at INTEGER NOT NULL,
     release TEXT NOT NULL,
     kind TEXT NOT NULL,      -- investigate | expected | network
-    phase TEXT NOT NULL,     -- preview | build | send | chain
+    phase TEXT NOT NULL,     -- preview | build | send | chain | browser
     action TEXT NOT NULL,
     market TEXT,
     token TEXT,
@@ -61,6 +63,21 @@ const generic = (message) =>
 // Our own validation messages ("Invalid amount", "above your borrow limit"), and authorizations that ran out.
 const EXPECTED_ERRORS = new Set(['UserError', 'LoopPreviewError'])
 const EXPIRED = /expired|already used|Unknown transaction, please|Build a fresh|Rebuild the action/i
+
+// What a page reports: `status` when our server refused, `cause` when the wallet's own error is under our message.
+const PAGE_EXPECTED = /needs a little SOL|Connect a Solana wallet|without a Solana account|may still be pending/i
+const PAGE_NETWORK =
+  /Load failed|Failed to fetch|NetworkError|dynamically imported module|not confirmed within|expired before landing/i
+function pageKind(status, message) {
+  if (status === 403 || status === 429 || PAGE_EXPECTED.test(message)) return 'expected'
+  if (status >= 500 || PAGE_NETWORK.test(message) || isTransient({ message })) return 'network'
+  return 'investigate'
+}
+const browserOf = (userAgent) => {
+  const name = /Firefox|FxiOS/.exec(userAgent) ? 'Firefox' : /Edg|Chrome|CriOS|Safari/.exec(userAgent)?.[0]
+  const system = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(userAgent)?.[0]
+  return `${name ?? 'unknown'} on ${system ?? 'unknown'}`
+}
 
 // The program logs and chain error, wherever the layers above kept them (the error, its RPC context, its cause).
 function chainDetails(error) {
@@ -144,8 +161,12 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
 
   function prune() {
     open()
-      .prepare('DELETE FROM errors WHERE at < ? OR id <= (SELECT max(id) FROM errors) - ?')
-      .run(now() - KEEP_MS, MAX_ROWS)
+      .prepare(
+        `DELETE FROM errors WHERE at < ?
+         OR (phase <> 'browser' AND id <= (SELECT id FROM errors WHERE phase <> 'browser' ORDER BY id DESC LIMIT 1 OFFSET ?))
+         OR (phase = 'browser' AND id <= (SELECT id FROM errors WHERE phase = 'browser' ORDER BY id DESC LIMIT 1 OFFSET ?))`,
+      )
+      .run(now() - KEEP_MS, MAX_ROWS, MAX_BROWSER_ROWS)
   }
 
   const trimmed = (logs) => logs.slice(-MAX_LOG_LINES).map((line) => clean(line, 200))
@@ -214,6 +235,37 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
       }
     },
 
+    // Sent by a page. A refusal or an on-chain failure the server has just recorded for this wallet isn't stored twice.
+    reported(
+      { action, market, token, amount, wallet, walletApp, page, status, message, cause, stack },
+      userAgent = '',
+    ) {
+      safely(() => {
+        const said = clean(message)
+        const seenHere =
+          (status != null || /failed on-chain/i.test(said)) &&
+          open()
+            .prepare("SELECT 1 FROM errors WHERE wallet = ? AND phase <> 'browser' AND at > ?")
+            .get(text(wallet), now() - 2 * 60_000)
+        if (seenHere) return
+        const full = cause ? `${said} (${clean(cause)})` : said
+        insert(
+          { kind: pageKind(status, full), cause: generic(full), message: full },
+          { phase: 'browser', action, market, token, amount, wallet },
+          {
+            page: text(page),
+            walletApp: text(walletApp),
+            browser: browserOf(String(userAgent)),
+            stack: String(stack ?? '')
+              .split('\n')
+              .slice(0, 9)
+              .map((line) => clean(line, 200).trim())
+              .filter(Boolean),
+          },
+        )
+      })
+    },
+
     prune: () => safely(prune),
 
     groups: ({ all = false } = {}) =>
@@ -245,11 +297,12 @@ function report(argument) {
     const failures = txErrors.failures(argument)
     if (!failures.length) return console.log(`No group ${argument}.`)
     for (const f of failures) {
-      const { logs, stack, err } = JSON.parse(f.detail)
+      const { logs, stack, err, page, walletApp, browser } = JSON.parse(f.detail)
       console.log(`\n${when(f.at)} UTC  ${f.kind}  ${f.phase}  ${f.action}  version ${f.release || '?'}`)
       console.log(`  ${f.cause}\n  shown or raised: ${f.message}`)
       console.log(`  market ${f.market ?? '-'}  token ${f.token ?? '-'}  amount ${f.amount ?? '-'}`)
       console.log(`  wallet ${f.wallet ?? '-'}\n  signature ${f.signature ?? '-'}`)
+      if (browser) console.log(`  page ${page ?? '-'}  wallet app ${walletApp ?? '-'}  ${browser}`)
       if (err) console.log(`  chain error ${JSON.stringify(err)}`)
       for (const line of logs ?? stack ?? []) console.log(`    ${line}`)
     }

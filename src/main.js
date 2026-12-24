@@ -1,7 +1,9 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { startAnalytics } from './analytics.js'
+import { reportCrashes } from './report.js'
 import { applySeo } from './seo.js'
+import { reporter } from './store.js'
 import App from './App.vue'
 import { LOOPS, VAULTS } from '../shared/config.js'
 // Fonts from our own origin (no Google Fonts request): only the weights the UI uses, latin subset.
@@ -65,5 +67,7 @@ document.addEventListener(
   true,
 )
 
-createApp(App).use(router).mount('#app')
+const app = createApp(App).use(router)
+reportCrashes(app, reporter)
+app.mount('#app')
 startAnalytics()

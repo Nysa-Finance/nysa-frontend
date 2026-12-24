@@ -83,6 +83,44 @@ await assert.rejects(
 const sent = log.failures(log.groups().find((g) => g.phase === 'send').grp)[0]
 assert.deepEqual([sent.action, sent.market, sent.amount], ['borrow', 'm', '5'])
 
+// What only the page saw: its own group, and nothing the server has already recorded.
+const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15'
+const page = {
+  action: 'vault-withdraw',
+  amount: '2',
+  wallet: OTHER,
+  walletApp: 'WalletConnect',
+  page: '/earn/rwa-prime',
+}
+const reported = (report) => {
+  log.reported({ ...page, ...report }, SAFARI)
+  return log.groups({ all: true }).find((g) => g.phase === 'browser' && g.cause.includes(report.message))
+}
+const unclear = reported({ message: 'No answer', cause: 'Internal error at https://rpc.example/SECRET\u001b[2J' })
+assert.deepEqual([unclear.kind, unclear.action], ['investigate', 'vault-withdraw'])
+const [row] = log.failures(unclear.grp)
+assert.doesNotMatch(JSON.stringify(row), /SECRET|\\u001b/)
+assert.match(row.detail, /Safari on Macintosh/)
+assert.equal(reported({ message: 'Load failed' }).kind, 'network')
+assert.equal(reported({ message: 'This wallet needs a little SOL' }).kind, 'expected')
+clock += 3 * 60_000
+assert.equal(reported({ message: 'Invalid request', status: 400 }).kind, 'investigate', 'a refusal the server missed')
+await fail(new UserError('Above your limit'), { ...build, wallet: OTHER })
+assert.equal(reported({ message: 'Above your limit', status: 400 }), undefined, 'a refusal it has')
+assert.equal(log.failures(unclear.grp).length, 1)
+
+// Made-up reports can't push out what the server recorded.
+const flooded = createTxErrorLog({ path: ':memory:' })
+await assert.rejects(flooded.watch(build, () => Promise.reject(new Error('real'))))
+for (let i = 0; i < 2_100; i++) flooded.reported({ message: 'fake', wallet: null })
+assert.deepEqual(
+  flooded.groups().map((g) => [g.phase, g.times]),
+  [
+    ['browser', 2_000],
+    ['build', 1],
+  ],
+)
+
 // Nothing outlives 90 days, and a broken log never touches the transaction.
 clock += 91 * 86_400_000
 log.prune()

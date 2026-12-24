@@ -24,6 +24,7 @@ import { pct } from '../shared/format.js'
 import { liquidationBonusRange } from '../shared/finance.js'
 import { loopPositionFullyClosed } from './loop-positions.js'
 import { event, skipNextPageview } from './analytics.js'
+import { reportError } from './report.js'
 import {
   fromBase64,
   isIOS,
@@ -152,6 +153,9 @@ export const state = reactive({
   loopVisible: false, // LOOP_WALLETS: the loop shows to those wallets only while it is off for everyone
   loopBeta: false, // the wallet is in LOOP_WALLETS: it also sees betaOnly loops (config.js)
 })
+
+export const reporter = () => ({ wallet: state.address, walletApp: state.walletName })
+const report = (action, error) => reportError(action, error, reporter())
 
 // Wallet objects stay outside Vue reactivity (they hold private fields).
 let wallet = null
@@ -369,7 +373,12 @@ async function connectWith(w, silent) {
 }
 
 export async function connectWallet(w) {
-  await connectWith(w, false)
+  try {
+    await connectWith(w, false)
+  } catch (error) {
+    reportError('connect', error, { walletApp: w.name })
+    throw error
+  }
   event(
     'Wallet connected',
     w.name === MWA_NAME
@@ -654,8 +663,9 @@ function clearLendingPending(signature = null, id = null, expected = null) {
 
 function pendingActionError(
   message = 'Another action may still be pending. Reconcile it before starting another action.',
+  cause,
 ) {
-  const error = new Error(message)
+  const error = new Error(message, { cause })
   error.code = 'PENDING_TRANSACTION'
   return error
 }
@@ -1259,6 +1269,7 @@ async function resumeDeeplink(ret) {
       if (!(await clearSwapPending(swapPending.reservationId))) return
       saveSwapOutcome({ ...swapPending, status: 'rejected' })
       event('Transaction failed', { action: 'swap', reason: 'rejected' })
+      report('Swap', ret.error)
       state.handoff = { status: 'error', label: 'Swap', error: ret.error }
       return
     }
@@ -1293,6 +1304,7 @@ async function resumeDeeplink(ret) {
         throw relayed.error
       }
       if (relayed.error) {
+        report('Swap', relayed.error)
         state.handoff = {
           status: 'error',
           label: 'Swap',
@@ -1308,6 +1320,7 @@ async function resumeDeeplink(ret) {
           : { status: 'error', label: 'Swap', error: outcome.error }
       saveSwapOutcome(outcome)
     } catch (error) {
+      report('Swap', error)
       state.handoff = { status: 'error', label: 'Swap', error: error.message }
     }
     return
@@ -1329,6 +1342,7 @@ async function resumeDeeplink(ret) {
       state.handoff = { status: 'error', label, error: error.message }
       return
     }
+    report(label, ret.error)
     state.handoff = { status: 'error', label, error: ret.error }
     if (params?.swapFlow) await saveLendingFlowOutcome(params, 'rejected').catch(() => {})
     event('Transaction failed', { action: params.kind, reason: 'rejected' })
@@ -1364,6 +1378,7 @@ async function resumeDeeplink(ret) {
       const cleared = await clearLendingPending(relayed.pending.signature, relayed.pending.reservationId)
       if (!cleared) return
       if (params?.swapFlow) await saveLendingFlowOutcome(params, 'rejected', relayed.pending.signature).catch(() => {})
+      report(label, relayed.error)
       state.handoff = {
         status: 'error',
         label,
@@ -1372,6 +1387,7 @@ async function resumeDeeplink(ret) {
       return
     }
     if (relayed.error) {
+      report(label, relayed.error)
       state.handoff = {
         status: 'error',
         label,
@@ -1382,6 +1398,7 @@ async function resumeDeeplink(ret) {
     }
     await reconcilePendingLendingFlow()
   } catch (error) {
+    report(label, error)
     state.handoff = { status: 'error', label, error: error.message }
   }
   loadAccount(true)
@@ -1460,8 +1477,10 @@ async function reconcilePendingLendingFlow() {
     // On a local fork only reconcileLocalPendingAction decides: Surfpool's blockhashes don't expire on this schedule.
     const expired =
       outcome.status === 'pending' && !chain.historyUnavailable && !state.localFork && canNoLongerLand(pending)
-    if (expired)
+    if (expired) {
       Object.assign(outcome, { status: 'failed', error: 'The transaction expired before landing. No funds moved.' })
+      report(labelOf(pending.params), outcome.error)
+    }
     if (outcome.status === 'pending') return
     if (outcome.status === 'failed') {
       const cleared = await settleLendingPending(pending, 'failed', outcome.error)
@@ -1770,7 +1789,10 @@ async function runAction(
           throw error
         }
         if (relayed.error)
-          throw pendingActionError('Relay outcome is unknown. Reconcile the signed transaction before retrying.')
+          throw pendingActionError(
+            'Relay outcome is unknown. Reconcile the signed transaction before retrying.',
+            relayed.error,
+          )
         try {
           minSlot = await confirmed(relayed.pending.signature)
         } catch (error) {
@@ -1833,6 +1855,7 @@ async function runAction(
           await preserveUnknownWalletSend(id, error)
           throw pendingActionError(
             "Your wallet didn't confirm whether it sent the transaction. Check its recent activity: you can try again here in about 3 minutes.",
+            error,
           )
         }
         throw error
@@ -1844,6 +1867,7 @@ async function runAction(
         await preserveUnknownWalletSend(id, error)
         throw pendingActionError(
           "Your wallet didn't return the transaction's signature. Check its recent activity: you can try again here in about 3 minutes.",
+          error,
         )
       }
       const pending = await updateActionReservation(id, {
@@ -1894,6 +1918,7 @@ async function runAction(
     ) {
       await clearActionReservation(id) // no economic transaction was sent on this path
     }
+    if (error instanceof Error) error.params = params // for the report (useTx)
     throw error
   } finally {
     if (activeLendingActionReservation?.reservationId === id) activeLendingActionReservation = null
@@ -2077,9 +2102,10 @@ export function start() {
   loadSwapVisibility()
   const ret = readDeeplinkReturn()
   if (ret) skipNextPageview()
-  if (ret?.action === 'connect' && ret.error)
+  if (ret?.action === 'connect' && ret.error) {
+    report('connect', ret.error)
     state.handoff = { status: 'error', label: 'Connect wallet', error: ret.error }
-  else if (ret?.action === 'connect') {
+  } else if (ret?.action === 'connect') {
     setAccount(deeplinkWallet(ret.wallet), { address: ret.address })
     event('Wallet connected', { wallet: ret.wallet, via: 'ios-app' })
   }
@@ -2124,6 +2150,7 @@ export function useTx() {
           if (typeof sig === 'string') tx.signature = sig
         } catch (e) {
           if (e?.message === 'Transaction cancelled') return ((tx.status = 'idle'), false) // the user's own Cancel on the wallet sheet
+          report(s.label, e)
           tx.error = `${s.label} — ${/reject/i.test(e?.message) ? 'Transaction rejected in your wallet.' : (e?.message ?? 'Transaction failed')}`
           tx.status = 'error'
           loadAccount(true)
