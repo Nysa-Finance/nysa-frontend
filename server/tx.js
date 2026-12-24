@@ -57,6 +57,7 @@ import {
 import { relaySignedTransaction } from './send-safety.js'
 import { obligationPair } from './positions.js'
 import { chainError } from './errors.js'
+import { txErrors } from './tx-errors.js'
 
 const require = createRequire(import.meta.url)
 const { decodeUserState } = require('@kamino-finance/farms-sdk')
@@ -191,6 +192,7 @@ export async function compileAtomicTransaction({ wallet, instructions, lookupTab
   if (compiled.size > TRANSACTION_SIZE_LIMIT)
     throw new UserError(
       `Atomic transaction is ${compiled.size} bytes, over Solana's ${TRANSACTION_SIZE_LIMIT}-byte limit`,
+      TOO_LARGE,
     )
   return compiled
 }
@@ -235,7 +237,10 @@ const LIQ_SLIPPAGE = 0.01 // minimum collateral payout, against the simulation
 // Simulated first, so a failing transaction shows a readable error instead of a wallet warning, and is never sent.
 async function simulated(compiled) {
   if (compiled.size > TRANSACTION_SIZE_LIMIT)
-    throw new UserError(`Transaction is ${compiled.size} bytes, over Solana's ${TRANSACTION_SIZE_LIMIT}-byte limit`)
+    throw new UserError(
+      `Transaction is ${compiled.size} bytes, over Solana's ${TRANSACTION_SIZE_LIMIT}-byte limit`,
+      TOO_LARGE,
+    )
   const { value } = await rpc
     .simulateTransaction(compiled.tx, {
       encoding: 'base64',
@@ -250,17 +255,22 @@ async function simulated(compiled) {
   return tuned
 }
 // Fees and rent are paid in SOL even for a USDC action: without SOL the simulation fails before any program runs.
-// errors.js words every recognized failure; anything else shows the program's own last log line.
+// errors.js words every recognized failure; anything else shows the program's own last log line. The cause is for the
+// error log (tx-errors.js).
 function simulationError(logs, err) {
   const known = chainError(logs, err)
-  if (known) throw new UserError(known)
+  const cause = { logs, err }
+  if (known) throw new UserError(known, { cause })
   const hint = [...logs].reverse().find((l) => /Error Message|failed|insufficient/i.test(l))
-  throw new UserError(`Simulation failed${hint ? ': ' + hint.replace(/^Program log: /, '') : ''}`)
+  throw new UserError(`Simulation failed${hint ? ': ' + hint.replace(/^Program log: /, '') : ''}`, { cause })
 }
 
 async function simulatedBalances(compiled, accounts) {
   if (compiled.size > TRANSACTION_SIZE_LIMIT)
-    throw new UserError(`Transaction is ${compiled.size} bytes, over Solana's ${TRANSACTION_SIZE_LIMIT}-byte limit`)
+    throw new UserError(
+      `Transaction is ${compiled.size} bytes, over Solana's ${TRANSACTION_SIZE_LIMIT}-byte limit`,
+      TOO_LARGE,
+    )
   const { value } = await rpc
     .simulateTransaction(compiled.tx, {
       encoding: 'base64',
@@ -276,6 +286,7 @@ async function simulatedBalances(compiled, accounts) {
 
 // Errors safe to show the user as-is; anything else becomes a generic message.
 export class UserError extends Error {}
+const TOO_LARGE = { cause: { err: 'TransactionTooLarge' } } // our builder's fault, not the user's: tx-errors.js
 
 async function lending(kind, owner, m, t, amount, all, amountBaseUnits) {
   const { market, now } = getLive(m)
@@ -670,7 +681,7 @@ export async function sendSigned({
 
 export async function resolveTransactionStatus(
   signature,
-  { getSignatureStatuses, getTransaction, onConfirmed = async () => {} } = {},
+  { getSignatureStatuses, getTransaction, onConfirmed = async () => {}, onFailed = () => {} } = {},
 ) {
   if (
     typeof signature !== 'string' ||
@@ -695,19 +706,18 @@ export async function resolveTransactionStatus(
   if (!s) return { status: 'pending' }
   if (s.err) {
     // The logs name the failing program, so the user sees why (slippage, liquidity, ...) instead of a raw code.
-    let logs = []
+    let transaction = null
     try {
-      logs =
-        (
-          await getTransaction(signature, {
-            commitment: 'confirmed',
-            encoding: 'json',
-            maxSupportedTransactionVersion: 1,
-          })
-        )?.meta?.logMessages ?? []
+      transaction = await getTransaction(signature, {
+        commitment: 'confirmed',
+        encoding: 'json',
+        maxSupportedTransactionVersion: 1,
+      })
     } catch {
       /* the raw error below still reports the failure */
     }
+    const logs = transaction?.meta?.logMessages ?? []
+    onFailed({ signature, err: s.err, logs, transaction })
     return {
       status: 'failed',
       error: chainError(logs, s.err) ?? JSON.stringify(s.err, (_, v) => (typeof v === 'bigint' ? String(v) : v)),
@@ -744,6 +754,12 @@ export async function txStatus(signature) {
     onConfirmed: async (sig) => {
       if (await confirmedHere(sig, landed)) refreshSoon()
     },
+    onFailed: (failure) =>
+      txErrors.landed(failure, (sig) =>
+        rpc
+          .getTransaction(sig, { commitment: 'confirmed', encoding: 'json', maxSupportedTransactionVersion: 1 })
+          .send(),
+      ),
   })
 }
 

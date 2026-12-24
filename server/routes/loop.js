@@ -40,6 +40,7 @@ import { LOOP_PROGRAMS } from '../program-policy.js'
 import { DefiniteSendRefusal, SendOutcomeUnknownError } from '../send-safety.js'
 import { createLoopExecutionService, LoopExecutionError } from '../loop-execution.js'
 import { explain, isTransient } from '../errors.js'
+import { txErrors } from '../tx-errors.js'
 import { RPC_URL } from '../rpc.js'
 import {
   executionMode,
@@ -348,7 +349,14 @@ export function loopTxRefused(res, b) {
 
 export async function buildLoopTx(res, b) {
   try {
-    return send(res, 200, await loopExecution.build(b))
+    return send(
+      res,
+      200,
+      await txErrors.watch(
+        { phase: 'build', action: b.kind, market: b.market, amount: b.amount, wallet: b.wallet },
+        () => loopExecution.build(b),
+      ),
+    )
   } catch (error) {
     if (error instanceof LoopExecutionError) {
       return send(res, error.status, {
@@ -557,7 +565,13 @@ export const loopRoutes = [
       if (!loopOpenTo(b.wallet)) return send(res, 403, LOOP_NOT_ENABLED)
       if (blocked(res, b.wallet, { failClosed: true })) return
       try {
-        return send(res, 200, await loopExecution.send({ tx: b.tx, wallet: b.wallet, intentId: b.intentId }))
+        return send(
+          res,
+          200,
+          await txErrors.watch({ phase: 'send', wallet: b.wallet }, () =>
+            loopExecution.send({ tx: b.tx, wallet: b.wallet, intentId: b.intentId }),
+          ),
+        )
       } catch (error) {
         if (error instanceof DefiniteSendRefusal) return send(res, 400, { error: error.message, outcome: 'rejected' })
         if (error instanceof SendOutcomeUnknownError)

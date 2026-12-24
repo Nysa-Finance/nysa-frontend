@@ -11,8 +11,8 @@ import { chainError } from './errors.js'
 const base58 = getBase58Decoder()
 
 export class DefiniteSendRefusal extends Error {
-  constructor(message) {
-    super(message)
+  constructor(message, options) {
+    super(message, options)
     this.status = 400
     this.definite = true
   }
@@ -77,6 +77,7 @@ export async function relaySignedTransaction({ tx, wallet, refuse, send, onSucce
         (error.context?.logs ?? []).find((line) => /error|failed/i.test(line))?.replace(/^Program log: /, '')
       throw new DefiniteSendRefusal(
         `The network refused the transaction in simulation, so nothing was sent${hint ? `: ${hint}` : '.'}`,
+        { cause: error },
       )
     }
     throw new SendOutcomeUnknownError(signature, error)

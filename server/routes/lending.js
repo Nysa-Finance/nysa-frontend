@@ -20,6 +20,7 @@ import { createLendingTransactionIntentStore } from '../tx-intent.js'
 import { createLendingTransactionIntentService } from '../lending-intents.js'
 import { DefiniteSendRefusal, SendOutcomeUnknownError } from '../send-safety.js'
 import { explain } from '../errors.js'
+import { txErrors } from '../tx-errors.js'
 import { isLocalWallet, localForkDappEnabled } from '../execution-mode.js'
 import { BLOCKED_LOAN, blocked, geoBlocked, GEO_KINDS, GEO_REFUSED, jsonBody, limited, send } from '../http.js'
 import { buildLoopTx, LOOP_KINDS, loopTxRefused } from './loop.js'
@@ -85,22 +86,33 @@ export const lendingRoutes = [
         send(
           res,
           200,
-          await lendingTransactions.build({
-            kind: b.kind,
-            wallet: b.wallet,
-            market: b.market,
-            token: b.token,
-            amount: b.amount,
-            amountBaseUnits: b.amountBaseUnits,
-            all: !!b.all,
-            borrower: b.borrower,
-            preview: !!b.preview,
-            vault: b.vault,
-            swapFlow: b.swapFlow,
-            swapFlowStage: b.swapFlowStage,
-            flowAmountBaseUnits: b.flowAmountBaseUnits,
-            beforeBalanceBaseUnits: b.beforeBalanceBaseUnits,
-          }),
+          await txErrors.watch(
+            {
+              phase: b.preview ? 'preview' : 'build',
+              action: b.kind,
+              market: b.market ?? b.vault,
+              token: b.token,
+              amount: b.all ? 'max' : (b.amountBaseUnits ?? b.amount),
+              wallet: b.wallet,
+            },
+            () =>
+              lendingTransactions.build({
+                kind: b.kind,
+                wallet: b.wallet,
+                market: b.market,
+                token: b.token,
+                amount: b.amount,
+                amountBaseUnits: b.amountBaseUnits,
+                all: !!b.all,
+                borrower: b.borrower,
+                preview: !!b.preview,
+                vault: b.vault,
+                swapFlow: b.swapFlow,
+                swapFlowStage: b.swapFlowStage,
+                flowAmountBaseUnits: b.flowAmountBaseUnits,
+                beforeBalanceBaseUnits: b.beforeBalanceBaseUnits,
+              }),
+          ),
         )
       } catch (e) {
         if (e instanceof UserError) throw e
@@ -129,7 +141,13 @@ export const lendingRoutes = [
         throw new UserError('Invalid request')
       if (blocked(res, b.wallet, { failClosed: true })) return
       try {
-        return send(res, 200, await lendingTransactions.send({ tx: b.tx, wallet: b.wallet, intentId: b.intentId }))
+        return send(
+          res,
+          200,
+          await txErrors.watch({ phase: 'send', wallet: b.wallet }, () =>
+            lendingTransactions.send({ tx: b.tx, wallet: b.wallet, intentId: b.intentId }),
+          ),
+        )
       } catch (error) {
         if (error instanceof DefiniteSendRefusal) return send(res, 400, { error: error.message, outcome: 'rejected' })
         if (error instanceof SendOutcomeUnknownError)

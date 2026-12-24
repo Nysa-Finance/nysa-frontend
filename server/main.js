@@ -7,6 +7,7 @@ import { RPC_URL } from './rpc.js'
 import { refreshMarket } from './market.js'
 import { UserError } from './tx.js'
 import { runSnapshot } from './snapshot.js'
+import { txErrors } from './tx-errors.js'
 import { startScreening } from './screening.js'
 import { LIVE, LOOP_ENABLED, LOOPS, VAULTS, marketById, vaultById } from '../shared/config.js'
 import { explain } from './errors.js'
@@ -135,6 +136,10 @@ process.once('SIGTERM', () => {
   closeStreams()
   setTimeout(() => process.exit(0), 8_000).unref()
 })
+
+// Rows older than 90 days go even when nothing new fails.
+txErrors.prune()
+setInterval(txErrors.prune, 24 * 3_600_000).unref()
 
 // A random minute each hour, so nobody can time a deposit to be in only when the snapshot runs. A missed run is
 // harmless: the next one accrues the whole gap.

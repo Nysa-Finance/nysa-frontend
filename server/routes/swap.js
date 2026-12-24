@@ -26,6 +26,7 @@ import { createSwapIntentStore, messageMatchesWithLighthouse } from '../tx-inten
 import { noteBuilt } from '../relay.js'
 import { DefiniteSendRefusal, SendOutcomeUnknownError } from '../send-safety.js'
 import { explain } from '../errors.js'
+import { txErrors } from '../tx-errors.js'
 import {
   executionMode,
   isLocalWallet,
@@ -136,6 +137,8 @@ const sendAuthorizedSwap = createAuthorizedSwapSender({
   send: ({ tx, wallet, intent }) => sendSigned({ tx, wallet, approvedProgramIds: intent.metadata?.programIds ?? [] }),
 })
 
+const tokenName = (mint) => Object.values(TOKENS).find((t) => t.mint === mint)?.name ?? mint
+
 export const swapRoutes = [
   [
     'GET',
@@ -223,7 +226,20 @@ export const swapRoutes = [
           unavailableReasons: readiness.unavailableReasons,
         })
       try {
-        return send(res, 200, await swapExecution.build(body))
+        return send(
+          res,
+          200,
+          await txErrors.watch(
+            {
+              phase: 'build',
+              action: 'swap',
+              token: `${tokenName(request.inputMint)} > ${tokenName(request.outputMint)}`,
+              amount: request.amountBaseUnits,
+              wallet: request.wallet,
+            },
+            () => swapExecution.build(body),
+          ),
+        )
       } catch (error) {
         if (error instanceof SwapExecutionError) return send(res, 503, { error: error.message })
         if (error instanceof SwapRouteError) return send(res, 503, { error: error.message })
@@ -247,7 +263,13 @@ export const swapRoutes = [
         throw new UserError('Invalid swap relay request.')
       if (blocked(res, body.wallet, { failClosed: true })) return
       try {
-        return send(res, 200, await sendAuthorizedSwap({ tx: body.tx, wallet: body.wallet, intentId: body.intentId }))
+        return send(
+          res,
+          200,
+          await txErrors.watch({ phase: 'send', action: 'swap', wallet: body.wallet }, () =>
+            sendAuthorizedSwap({ tx: body.tx, wallet: body.wallet, intentId: body.intentId }),
+          ),
+        )
       } catch (error) {
         if (error instanceof DefiniteSendRefusal) return send(res, 400, { error: error.message, outcome: 'rejected' })
         if (error instanceof SendOutcomeUnknownError)

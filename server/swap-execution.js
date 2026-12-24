@@ -1078,6 +1078,7 @@ export async function simulateSwapTransaction({ request, built, compiled, rpcCli
     throw new SwapExecutionError(
       chainError(simulation?.logs, simulation?.err) ??
         `Swap simulation failed${hint ? `: ${hint.replace(/^Program log: /, '')}` : '.'}`,
+      { cause: { logs: simulation?.logs, err: simulation?.err } },
     )
   }
   if (!Array.isArray(simulation.accounts) || simulation.accounts.length !== simulationAccounts.length) {

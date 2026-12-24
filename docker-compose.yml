@@ -3,6 +3,7 @@ services:
   app:
     build: .
     environment: # only what the app needs (not the tunnel or Plausible secrets)
+      RELEASE: ${RELEASE:-} # set by scripts/deploy.sh: the version named in the transaction error log
       SOLANA_RPC: ${SOLANA_RPC:-}
       VITE_SOLANA_RPC: ${VITE_SOLANA_RPC:-} # old name, still accepted
       SOLANA_RPC_FALLBACK: ${SOLANA_RPC_FALLBACK:-} # empty = public mainnet RPC
