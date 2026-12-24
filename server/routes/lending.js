@@ -213,6 +213,20 @@ export const lendingRoutes = [
       }
     },
   ],
+  // Errors only the page saw. Always 204: the page has nothing to do about it.
+  [
+    'POST',
+    /^\/api\/page-error$/,
+    async (req, res) => {
+      if (limited(req, 'page-error', 10)) return send(res, 429, { error: 'Too many requests' })
+      const b = await jsonBody(req)
+      if (typeof b?.message !== 'string' || !b.message) throw new UserError('Invalid request')
+      const wallet = isAddress(String(b.wallet)) ? b.wallet : null
+      const status = Number.isInteger(b.status) ? b.status : null
+      txErrors.reported({ ...b, wallet, status }, req.headers['user-agent'])
+      send(res, 204, '')
+    },
+  ],
   [
     'GET',
     /^\/api\/liquidation\/([\w-]+)\/(\w+)$/,
