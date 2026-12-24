@@ -1,5 +1,6 @@
 // Reown's AppKit modal only shows the pairing (QR code, wallet list); the connection itself is ours (manualWCControl),
-// shaped like a Wallet Standard wallet. Signed in the wallet app, sent by our backend. Loaded only when picked.
+// shaped like a Wallet Standard wallet. It only signs: the store sends through our backend, with the build's intent.
+// Loaded only when picked.
 import { getBase58Encoder } from '@solana/kit'
 import { WALLETCONNECT_PROJECT_ID } from '../shared/config.js'
 import { withSignature, fromBase64, toBase64 } from './wallets.js'
@@ -71,7 +72,7 @@ const chainOf = (session, address) =>
   (session?.namespaces?.solana?.accounts ?? []).find((a) => a.endsWith(`:${address}`))?.slice(0, -address.length - 1) ??
   SOLANA_IDS[0]
 
-export function createWalletConnectWallet(send) {
+export function createWalletConnectWallet() {
   const listeners = new Set()
   const emit = (accounts) => listeners.forEach((fn) => fn({ accounts }))
   let watching = false
@@ -159,8 +160,8 @@ export function createWalletConnectWallet(send) {
           return () => listeners.delete(fn)
         },
       },
-      'solana:signAndSendTransaction': {
-        async signAndSendTransaction({ account, transaction }) {
+      'solana:signTransaction': {
+        async signTransaction({ account, transaction }) {
           const p = await provider()
           const res = await p.request(
             {
@@ -169,11 +170,10 @@ export function createWalletConnectWallet(send) {
             },
             chainOf(p.session, account.address),
           )
-          const signed = res?.transaction
+          const signedTransaction = res?.transaction
             ? fromBase64(res.transaction)
             : withSignature(transaction, account.address, base58Bytes(res?.signature))
-          const signature = await send(toBase64(signed))
-          return [{ signature: base58Bytes(signature) }]
+          return [{ signedTransaction }]
         },
       },
     },

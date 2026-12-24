@@ -699,7 +699,7 @@ export async function resolveTransactionStatus(
     try {
       historical = await getSignatureStatuses([signature], { searchTransactionHistory: true })
     } catch {
-      return { status: 'pending' }
+      return { status: 'pending', historyUnavailable: true } // unlike a plain pending, it may have landed long ago
     }
     s = historical?.value?.[0] ?? null
   }

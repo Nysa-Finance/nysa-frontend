@@ -47,6 +47,7 @@ const ACCOUNT_REFRESH_MS = 60_000 // right after a transaction it refreshes at o
 const CONFIRM_TIMEOUT_MS = 90_000
 const ACTION_BUILD_LEASE_MS = 60_000
 const ACTION_BUILD_HEARTBEAT_MS = 10_000
+const LANDING_LIMIT_MS = 3 * 60_000 // a blockhash expires about 90 s after the build: past this it can't land anymore
 const ACTION_RESERVATION_LOCK = 'nysa-lending-action-reservation'
 const ACTION_TERMINAL_PREFIX = 'nysaActionTerminal.'
 const SWAP_TERMINAL_PREFIX = 'nysaSwapTerminal.'
@@ -157,15 +158,7 @@ let wallet = null
 let account = null
 const usable = (w) =>
   w.chains.includes(CHAIN) && 'standard:connect' in w.features && 'solana:signAndSendTransaction' in w.features
-const sendSigned = async (tx) =>
-  (
-    await api('/api/tx/send', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ tx, wallet: account.address }),
-    })
-  ).signature
-const walletConnect = WALLETCONNECT_PROJECT_ID ? markRaw(createWalletConnectWallet(sendSigned)) : null
+const walletConnect = WALLETCONNECT_PROJECT_ID ? markRaw(createWalletConnectWallet()) : null
 function scanWallets() {
   const ws = getWallets().get().filter(usable)
   state.wallets = [
@@ -588,7 +581,8 @@ function persistedLendingPending() {
   return safe(() => JSON.parse(localStorage.getItem(PENDING_KEY)))
 }
 
-function persistLendingPending(pending) {
+function persistLendingPending(record) {
+  const pending = { ...record, updatedAt: Date.now() }
   localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
   state.lendingPending = pending
   state.lendingBuildCancelable = canCancelBuildReservation(pending)
@@ -905,6 +899,8 @@ function saveSwapOutcome(outcome) {
   state.swapOutcome = safeOutcome
   safe(() => localStorage.setItem('nysaSwapFlowOutcome', JSON.stringify(safeOutcome)))
 }
+
+const canNoLongerLand = (pending) => Date.now() - (pending.updatedAt ?? pending.createdAt) > LANDING_LIMIT_MS
 
 // A swap reservation's id starts with its creation time in base 36.
 const swapAge = (pending) => Date.now() - Number.parseInt(String(pending?.reservationId).split('-')[0], 36)
@@ -1429,6 +1425,18 @@ async function reconcilePendingLendingFlow() {
   // The action running in this page confirms its own transaction and shows its own result; this is for one left over.
   if (reconcilingLending || state.lendingActionBusy) return
   const pending = persistedLendingPending()
+  // No signature to look up (the wallet failed without an answer, or the page reloaded during its prompt): once the
+  // transaction can't land anymore, the fresh balances tell what happened and the next action is safe.
+  if (
+    pending &&
+    !pending.signature &&
+    ['wallet-prompt', 'relay-unknown'].includes(pending.status) &&
+    canNoLongerLand(pending)
+  ) {
+    if (await withPendingActionLock(() => clearPendingUnderLock(pending.reservationId, null, pending)))
+      await loadAccount(true)
+    return
+  }
   if (
     !['signed-pending', 'submitted', 'relay-unknown', 'setup-confirmed'].includes(pending?.status) ||
     !pending.signature ||
@@ -1449,6 +1457,11 @@ async function reconcilePendingLendingFlow() {
     )
       return
     const outcome = classifyPendingTransaction(pending, chain)
+    // On a local fork only reconcileLocalPendingAction decides: Surfpool's blockhashes don't expire on this schedule.
+    const expired =
+      outcome.status === 'pending' && !chain.historyUnavailable && !state.localFork && canNoLongerLand(pending)
+    if (expired)
+      Object.assign(outcome, { status: 'failed', error: 'The transaction expired before landing. No funds moved.' })
     if (outcome.status === 'pending') return
     if (outcome.status === 'failed') {
       const cleared = await settleLendingPending(pending, 'failed', outcome.error)
@@ -1457,7 +1470,7 @@ async function reconcilePendingLendingFlow() {
       state.handoff = {
         status: 'error',
         label: labelOf(pending.params),
-        error: `Transaction failed on-chain: ${outcome.error}`,
+        error: expired ? outcome.error : `Transaction failed on-chain: ${outcome.error}`,
       }
       return
     }
@@ -1679,11 +1692,13 @@ async function runAction(
         throw pendingActionError('Confirmed account setup changed while the action was being prepared.')
       }
       assertCanStartLendingAction(persistedLendingPending(), params, resumeSignature, id)
-      // Flows (exact build intent) and, on a local fork, every action: the wallet would send it to mainnet, not the fork.
-      if (params.loopAction || (params.swapFlow && params.swapFlowStage) || state.localFork) {
+      const send = wallet.features['solana:signAndSendTransaction']?.signAndSendTransaction
+      // Signed by the wallet, sent by our backend with the exact build intent: flows, wallets that only sign
+      // (WalletConnect) and, on a local fork, every action (the wallet would send it to mainnet, not the fork).
+      if (params.loopAction || (params.swapFlow && params.swapFlowStage) || state.localFork || !send) {
         const sign = wallet.features['solana:signTransaction']?.signTransaction
         if (typeof sign !== 'function')
-          throw new Error('This wallet cannot safely sign a recoverable Nysa flow transaction.')
+          throw new Error('This wallet cannot sign this transaction. Please connect another wallet.')
         await promoteActionReservationToWalletPrompt(id, {
           phase: 'wallet-sign',
           final: built.final,
@@ -1796,8 +1811,6 @@ async function runAction(
         continue
       }
 
-      const send = wallet.features['solana:signAndSendTransaction']?.signAndSendTransaction
-      if (typeof send !== 'function') throw new Error('This wallet cannot send Solana transactions.')
       assertCanStartLendingAction(persistedLendingPending(), params, resumeSignature, id)
       await promoteActionReservationToWalletPrompt(id, { phase: 'wallet-prompt', final: built.final })
       if (state.address !== owner || account?.address !== owner) {
@@ -1818,7 +1831,9 @@ async function runAction(
         if (definiteWalletRejection(error)) await clearActionReservation(id)
         else {
           await preserveUnknownWalletSend(id, error)
-          throw pendingActionError('Wallet send outcome is unknown. Reconcile it before starting another action.')
+          throw pendingActionError(
+            "Your wallet didn't confirm whether it sent the transaction. Check its recent activity: you can try again here in about 3 minutes.",
+          )
         }
         throw error
       }
@@ -1828,7 +1843,7 @@ async function runAction(
       } catch (error) {
         await preserveUnknownWalletSend(id, error)
         throw pendingActionError(
-          'Wallet returned no usable signature. Send outcome is unknown; reconcile before retrying.',
+          "Your wallet didn't return the transaction's signature. Check its recent activity: you can try again here in about 3 minutes.",
         )
       }
       const pending = await updateActionReservation(id, {

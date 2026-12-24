@@ -146,9 +146,10 @@ export async function resumeConfirmedSetupContinuation({
     return { status: 'setup-confirmed', mode: null, reason: 'wallet-unavailable' }
   }
   const requiresPersistedSignedBytes = !!pending.params.swapFlow && !!pending.params.swapFlowStage
+  const sign = wallet.features?.['solana:signTransaction']?.signTransaction
   const capability = requiresPersistedSignedBytes
-    ? wallet.features?.['solana:signTransaction']?.signTransaction
-    : wallet.features?.['solana:signAndSendTransaction']?.signAndSendTransaction
+    ? sign
+    : (wallet.features?.['solana:signAndSendTransaction']?.signAndSendTransaction ?? sign)
   const canContinueDesktop = typeof capability === 'function'
   const mode = wallet.deeplink ? 'deeplink' : canContinueDesktop ? 'desktop' : null
   if (!mode) return { status: 'setup-confirmed', mode: null, reason: 'signing-capability-unavailable' }
