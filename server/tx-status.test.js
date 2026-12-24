@@ -64,6 +64,10 @@ const historyUnavailable = await resolveTransactionStatus('history-unavailable',
     throw new Error('must not query transaction details without a status')
   },
 })
-assert.deepEqual(historyUnavailable, { status: 'pending' }, 'history RPC errors preserve an unknown pending outcome')
+assert.deepEqual(
+  historyUnavailable,
+  { status: 'pending', historyUnavailable: true },
+  'history RPC errors preserve an unknown pending outcome, and say so',
+)
 
 console.log('historical transaction status reconciliation ok')

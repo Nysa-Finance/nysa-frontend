@@ -220,9 +220,11 @@ the chosen app), as on Kamino.
   pinned), wrapped as a Wallet Standard wallet so the store treats it like the others; the session survives reloads.
   Both Solana mainnet ids are accepted (the genesis hash and the truncated one some wallets still use). Loaded only
   when someone picks WalletConnect; telemetry and AppKit analytics off (its `pulse` beacon is blocked by the CSP).
-- Transactions are signed in the wallet app (`solana_signTransaction`) and sent by `POST /api/tx/send`, the same relay
-  as the iOS deeplink wallets. A wallet that returns only the signature gets it placed at its signer slot
-  (`withSignature`, tested in `src/wallets.test.js`).
+- Transactions are signed in the wallet app (`solana_signTransaction`) and sent by `POST /api/tx/send` with the build's
+  `intentId`, the same relay as the iOS deeplink wallets. A wallet that returns only the signature gets it placed at its
+  signer slot (`withSignature`). The round trip, server checks included, is in `src/store-walletconnect.test.js`.
+- MetaMask Mobile doesn't support Solana over WalletConnect yet (MetaMask/metamask-mobile#41432, December 2026): it
+  pairs, but without a Solana account. Its browser extension works like the other extensions.
 - CSP (Caddyfile): WalletConnect relay/verify/rpc, `api.web3modal.org` (wallet list, icons as `blob:`), `fonts.reown.com`.
 
 ## Earn vaults

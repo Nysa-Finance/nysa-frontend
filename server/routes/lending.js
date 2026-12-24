@@ -131,22 +131,22 @@ export const lendingRoutes = [
     async (req, res) => {
       if (limited(req, 'send', 20)) return send(res, 429, { error: 'Too many requests' })
       const b = await jsonBody(req)
-      if (
-        !isAddress(String(b.wallet)) ||
-        typeof b.tx !== 'string' ||
-        b.tx.length > 2000 ||
-        typeof b.intentId !== 'string' ||
-        !b.intentId
-      )
-        throw new UserError('Invalid request')
-      if (blocked(res, b.wallet, { failClosed: true })) return
+      const valid =
+        isAddress(String(b.wallet)) &&
+        typeof b.tx === 'string' &&
+        b.tx.length <= 2000 &&
+        typeof b.intentId === 'string' &&
+        !!b.intentId
+      if (valid && blocked(res, b.wallet, { failClosed: true })) return
       try {
         return send(
           res,
           200,
-          await txErrors.watch({ phase: 'send', wallet: b.wallet }, () =>
-            lendingTransactions.send({ tx: b.tx, wallet: b.wallet, intentId: b.intentId }),
-          ),
+          await txErrors.watch({ phase: 'send', wallet: b.wallet }, async () => {
+            // Our own page sent it, so an incomplete request is a bug of ours: recorded, not just refused.
+            if (!valid) throw new DefiniteSendRefusal('Invalid request')
+            return lendingTransactions.send({ tx: b.tx, wallet: b.wallet, intentId: b.intentId })
+          }),
         )
       } catch (error) {
         if (error instanceof DefiniteSendRefusal) return send(res, 400, { error: error.message, outcome: 'rejected' })
