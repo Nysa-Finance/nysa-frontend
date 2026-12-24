@@ -46,6 +46,7 @@ backend ── Solana RPC: market cache every 60s (~10 calls) + 3 calls per acco
 | `server/account.js` | A wallet's balances, Kamino positions and pending farm rewards |
 | `server/tx.js` | Builds deposit / withdraw / borrow / repay / claim with klend-sdk + farms-sdk, simulates, returns unsigned |
 | `server/relay.js` | Transactions built or relayed here: what `/api/tx/send` relays, which confirmations refresh the market |
+| `server/tx-errors.js` | Error log: every transaction that failed to build, relay or execute, grouped by cause (see "Transaction errors") |
 | `server/updates.js` | Market index: admin changes (Market Updates), liquidations and every obligation (address + owner), from chain history |
 | `server/analytics.js` | Analytics page: open market positions with health factor, and each vault's depositors |
 | `server/snapshot.js` | Daily Farm Points + APY history snapshot |
@@ -85,6 +86,22 @@ confirmation, then asks again for the action itself.
 Borrow and withdraw limits come from Kamino and are rechecked against fresh prices and accrued interest before a
 transaction is built. Withdrawals use the exact raw token allowance. Wallet funding and common Kamino simulation errors
 are reported in plain language; transient 502/503/504 responses are retried once, except signed transaction sends.
+
+### Transaction errors
+`server/tx-errors.js` records every transaction that fails while it is built and simulated, relayed, or on-chain after
+landing, with the action, market, amount, wallet, app version, program error and logs. Users don't have to report
+anything. Rows live in `DATA_DIR/tx-errors/errors.db` (SQLite) and are deleted after 90 days; IPs are never stored.
+Each failure is `expected` (no SOL, balance, limits, slippage), `network` (busy RPC, congestion) or `investigate`:
+everything else, and any transaction that passed simulation, landed and failed for a reason other than slippage.
+
+```bash
+docker compose exec -T app node server/tx-errors.js          # what to investigate, grouped by cause
+docker compose exec -T app node server/tx-errors.js all      # every group
+docker compose exec -T app node server/tx-errors.js <group>  # its last failures, with the program logs
+```
+
+Not covered yet: errors only the browser sees (the wallet failing to send, confirmations that never arrive), and
+transactions whose page was closed before the outcome was read.
 
 ## Swap fees and loop preview
 The shared backend adapter uses Jupiter V2 Build's native `platformFeeBps=10` and configured fee token account. It

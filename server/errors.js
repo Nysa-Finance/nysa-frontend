@@ -14,6 +14,7 @@ const NO_SOL =
 const PRICES = "Kamino's price feed for this market is refreshing right now. Try again in a few seconds."
 const SLIPPAGE =
   'The price moved more than your slippage allows while the transaction was in flight. Try again, or raise slippage slightly.'
+const STALE = 'Market data moved while this was being prepared. Try again.'
 const BALANCE =
   "Your wallet doesn't hold enough of this token for that amount (the balance may have changed). Try a smaller amount."
 
@@ -36,8 +37,8 @@ const KLEND = {
   GlobalEmergencyMode: 'Kamino has paused this market for safety. Try again later.',
   ReserveEmergencyMode: 'Kamino has paused this market for safety. Try again later.',
   ElevationGroupNewLoansDisabled: "Kamino isn't accepting new loans in this market right now.",
-  ReserveStale: 'Market data moved while this was being prepared. Try again.',
-  ObligationStale: 'Market data moved while this was being prepared. Try again.',
+  ReserveStale: STALE,
+  ObligationStale: STALE,
   PriceTooOld: PRICES,
   PriceTooDivergentFromTwap: PRICES,
   PriceNotValid: PRICES,
@@ -119,6 +120,49 @@ export function chainError(logs = [], err = null) {
   const custom = err?.InstructionError?.[1]?.Custom
   if (custom === 1 && logs.length === 0) return BALANCE // ponytail: no logs means no program id, assumes the token program; match the failing instruction index if another program misreads as "not enough balance"
   return RUNTIME[runtimeName(err)] ?? null
+}
+
+// Which program failed and with what, for the error log (tx-errors.js). Same rule as above: the innermost one owns it.
+export function chainFailure(logs = [], err = null) {
+  logs = Array.isArray(logs) ? logs : []
+  const failed = logs
+    .map((l) => /^Program (\w+) failed: (?:custom program error: 0x([0-9a-f]+))?/i.exec(l))
+    .find(Boolean)
+  const program = failed?.[1] ?? null
+  const custom = failed?.[2] ? parseInt(failed[2], 16) : err?.InstructionError?.[1]?.Custom
+  const code = custom == null ? null : Number(custom)
+  const codegen = {
+    KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD: klend,
+    KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd: kvault,
+  }
+  const anchor = logs.map((l) => /Error Code: (\w+)/.exec(l)?.[1]).find(Boolean)
+  const name = codegen[program]?.fromCode(code)?.name ?? anchor ?? (code == null ? runtimeName(err) : null)
+  return { program, code, name: name ?? null }
+}
+
+// Is a failed transaction worth a look? Limits, balances and prices are the user's or the market's; congestion is the
+// network's. The rest is not explained by either, stale market data included: our builders refresh it themselves.
+// Every transaction is simulated before signing, so one that lands and fails is only expected when the price moved.
+const EXPECTED = new Set([
+  NO_SOL,
+  BALANCE,
+  SLIPPAGE,
+  ...Object.values(KLEND).filter((message) => message !== STALE),
+  ...Object.values(KLEND_CODES),
+])
+const CONGESTION = new Set(
+  [
+    'BlockhashNotFound',
+    'AlreadyProcessed',
+    'AccountInUse',
+    'WouldExceedMaxAccountCostLimit',
+    'WouldExceedMaxBlockCostLimit',
+  ].map((name) => RUNTIME[name]),
+)
+export function chainKind(logs, err, { landed = false } = {}) {
+  const message = chainError(logs, err)
+  if (CONGESTION.has(message)) return 'network'
+  return (landed ? message === SLIPPAGE : EXPECTED.has(message)) ? 'expected' : 'investigate'
 }
 
 // RPC / network hiccups: worth a "try again in a few seconds", never a scary error.

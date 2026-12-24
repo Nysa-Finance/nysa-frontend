@@ -2,7 +2,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-const DIR = process.env.DATA_DIR || 'data'
+export const DIR = process.env.DATA_DIR || 'data'
 export const POINTS = 'farm-points/points_state.csv'
 export const HISTORY = 'market-history/history.json'
 export const INDEX = 'market-history/index-v4.json' // v4: + vault updates and depositors, update `source` (full re-index)
