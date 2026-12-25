@@ -9,7 +9,7 @@ import { compileAtomicTransaction, sendSigned, UserError } from '../tx.js'
 import { read, HISTORY } from '../storage.js'
 import { priceApy } from '../../shared/finance.js'
 import { DEFAULT_LOOP_LIMITS } from '../../shared/loop-policy.js'
-import { LOOP_ENABLED, LOOPS, TOKENS, loopByMarket, loopMarket, marketById } from '../../shared/config.js'
+import { LOOP_ENABLED, LOOPS, TOKENS, loopByMarket, loopMarket } from '../../shared/config.js'
 import { evaluateLoopActionReadiness, evaluateLoopStrategy, LOOP_ALLOWED_MARKET_IDS } from '../strategy.js'
 import {
   LoopPreviewError,
@@ -51,7 +51,7 @@ import {
   validateSwapRouteForCurrentNetwork,
   verifyLocalForkRoute,
 } from '../execution-mode.js'
-import { blocked, geoBlocked, GEO_REFUSED, jsonBody, limited, send } from '../http.js'
+import { blocked, jsonBody, limited, send } from '../http.js'
 
 export const LOOP_KINDS = new Set(['loop-open', 'loop-close', 'loop-setup'])
 
@@ -433,7 +433,6 @@ export const loopRoutes = [
       if (!loopByMarket(body.marketId)) throw new UserError('Unknown loop strategy')
       if (body.wallet != null && !isAddress(String(body.wallet))) throw new UserError('Invalid wallet address')
       if (!loopOpenTo(body.wallet, body.marketId)) return send(res, 403, LOOP_NOT_ENABLED)
-      if (marketById(body.marketId)?.geoBlocked && geoBlocked(req)) return send(res, 403, GEO_REFUSED)
       if (overLoopCap(body.fundingAmount, body.marketId)) throw new UserError(LOOP_CAP_ERROR())
       if (!loopAmountValid(body.fundingAmount, body.marketId)) throw new UserError('Invalid funding amount')
       const fundingAmount = Number(body.fundingAmount)

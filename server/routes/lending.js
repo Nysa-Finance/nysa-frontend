@@ -22,7 +22,7 @@ import { DefiniteSendRefusal, SendOutcomeUnknownError } from '../send-safety.js'
 import { explain } from '../errors.js'
 import { txErrors } from '../tx-errors.js'
 import { isLocalWallet, localForkDappEnabled } from '../execution-mode.js'
-import { BLOCKED_LOAN, blocked, geoBlocked, GEO_KINDS, GEO_REFUSED, jsonBody, limited, send } from '../http.js'
+import { BLOCKED_LOAN, blocked, jsonBody, limited, send } from '../http.js'
 import { buildLoopTx, LOOP_KINDS, loopTxRefused } from './loop.js'
 
 const lendingIntentStore = createLendingTransactionIntentStore({ ttlMs: 10 * 60_000 })
@@ -79,8 +79,6 @@ export const lendingRoutes = [
       if (b.kind === 'liquidate' && !isAddress(String(b.borrower))) throw new UserError('Invalid borrower address')
       if (blocked(res, b.wallet, { failClosed: true })) return
       if (b.kind === 'liquidate' && isSanctioned(b.borrower)) return send(res, 403, BLOCKED_LOAN)
-      if (GEO_KINDS.has(b.kind) && marketById(b.market)?.geoBlocked && geoBlocked(req))
-        return send(res, 403, GEO_REFUSED)
       if (LOOP_KINDS.has(b.kind)) return buildLoopTx(res, b)
       try {
         send(

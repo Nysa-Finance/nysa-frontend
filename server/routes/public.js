@@ -5,7 +5,7 @@ import { getFeeReceiverMetadata, getPositions, getVaultHolders } from '../analyt
 import { marketUpdates, marketLiquidations } from '../updates.js'
 import { screeningStatus } from '../screening.js'
 import { read, POINTS, HISTORY } from '../storage.js'
-import { clientIp, geoBlocked, send } from '../http.js'
+import { clientIp, send } from '../http.js'
 
 const EMPTY_POINTS = 'address,cumulative_points,last_supplied_usd,last_snapshot_ts\n'
 
@@ -77,7 +77,6 @@ export const publicRoutes = [
       send(res, 200, { positions, vaults, feeReceivers: getFeeReceiverMetadata() }, { maxAge: 30 })
     },
   ],
-  ['GET', /^\/api\/geo$/, (req, res) => send(res, 200, { blocked: geoBlocked(req) })],
   ['GET', /^\/api\/fee-receivers$/, (req, res) => send(res, 200, getFeeReceiverMetadata(), { maxAge: 30 })],
   ['GET', /^\/api\/market-updates$/, async (req, res) => send(res, 200, await marketUpdates(), { maxAge: 60 })],
   ['GET', /^\/api\/liquidations$/, async (req, res) => send(res, 200, await marketLiquidations(), { maxAge: 60 })],
