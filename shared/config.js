@@ -94,7 +94,6 @@ export const LIVE = [
     id: 'sol-usdy-usdc',
     name: 'USDY Ondo Market',
     farmPoints: true,
-    geoBlocked: true, // no supplying or borrowing from the US, Canada and sanctioned countries (server/http.js)
     kaminoMarket: 'F4uLsGZT4YnHDcemtoYDz2LBZKLmwTB1wzkwS6oqygvy',
     reserves: {
       'svm-usdy': 'rpTGWR3JDjjPfXLCg5Fx1GpSdUxPt1pxW7fwXGUT6js',

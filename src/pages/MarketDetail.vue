@@ -39,16 +39,6 @@ onMounted(() =>
     .then((d) => (updates.value = d.updates.filter((u) => u.source === m.value?.kaminoMarket)))
     .catch((e) => (updatesError.value = e.message)),
 )
-// The server enforces it; this only says so up front.
-const geoBlocked = ref(false)
-onMounted(
-  () =>
-    m.value?.geoBlocked &&
-    fetch('/api/geo')
-      .then((r) => r.json())
-      .then((g) => (geoBlocked.value = g.blocked))
-      .catch(() => {}),
-)
 const back = () => (history.state?.back ? router.back() : router.push({ name: 'borrow' }))
 
 function openDd() {
@@ -269,10 +259,6 @@ function openDd() {
             class="side-switch"
             >← Back to borrowing</RouterLink
           >
-          <p v-if="geoBlocked" class="n-note geo-note">
-            This market is not available in your country (United States, Canada and sanctioned countries). You can still
-            repay a loan and withdraw collateral.
-          </p>
           <LendPanel
             v-if="mode === 'withdraw'"
             :key="'l' + route.fullPath"
@@ -291,13 +277,12 @@ function openDd() {
           </div>
           <BorrowPanel
             v-if="mode !== 'withdraw'"
-            :key="'b' + route.fullPath + geoBlocked"
+            :key="'b' + route.fullPath"
             :market="m"
             :collateral-tokens="collateral"
             :loan-tokens="loans"
             :initial-tab="route.query.tab"
             :initial-asset="route.query.asset"
-            :repay-only="geoBlocked"
           />
         </Teleport>
       </aside>
@@ -334,9 +319,6 @@ function openDd() {
 }
 .side-switch:hover {
   color: var(--n-pink);
-}
-.geo-note {
-  margin: 0 0 12px;
 }
 .title-row {
   display: flex;

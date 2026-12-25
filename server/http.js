@@ -1,4 +1,4 @@
-// Request helpers shared by every API route: JSON responses, per-IP rate limits, body parsing, sanctions and geo checks.
+// Request helpers shared by every API route: JSON responses, per-IP rate limits, body parsing and sanctions checks.
 import { UserError } from './tx.js'
 import { isSanctioned, screeningReady } from './screening.js'
 
@@ -52,15 +52,4 @@ export function blocked(res, wallet, { failClosed }) {
   if (failClosed && !screeningReady())
     return (send(res, 503, { error: 'Sanctions screening is starting up, please try again shortly.' }), true)
   return false
-}
-
-// CF-IPCountry (T1 = Tor). Repaying and withdrawing stay open, so nobody is locked out of their own funds.
-// ponytail: country by IP only, a VPN gets through; regions (Crimea, Donetsk, Luhansk) need Cloudflare's location headers.
-const GEO_BLOCKED = new Set(['US', 'CA', 'CU', 'IR', 'KP', 'SY', 'RU', 'BY', 'T1'])
-export const GEO_KINDS = new Set(['deposit', 'borrow', 'liquidate', 'loop-open']) // a loop deposits the collateral: USDY's market is geo-blocked
-export const geoBlocked = (req) => GEO_BLOCKED.has(req.headers['cf-ipcountry'])
-export const GEO_REFUSED = {
-  error:
-    'This market is not available in your country (United States, Canada and sanctioned countries). You can still repay and withdraw.',
-  geoBlocked: true,
 }

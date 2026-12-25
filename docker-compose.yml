@@ -1,4 +1,4 @@
-# No port is published: the tunnel connects out to Cloudflare, which does HTTPS, geoblocking and WAF in front.
+# No port is published: the tunnel connects out to Cloudflare, which does HTTPS and WAF in front.
 services:
   app:
     build: .
