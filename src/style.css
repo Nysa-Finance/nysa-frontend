@@ -364,6 +364,15 @@ body {
   font-weight: 600;
   margin-bottom: 16px;
 }
+/* read by screen readers only */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
 .n-table {
   border: 1px solid var(--n-line);
   border-radius: 4px;

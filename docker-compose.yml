@@ -24,6 +24,7 @@ services:
       NYSA_LOOP_RISK_APPROVED_AT: ${NYSA_LOOP_RISK_APPROVED_AT:-}
     volumes:
       - data:/data # Farm Points, APY history, market index
+      - sentry:/sentry:ro # Sentry writes status.json here (server/sentry.js)
     restart: unless-stopped
     # Hardening: read-only filesystem (only /data and /tmp writable), no Linux capabilities, no privilege escalation.
     read_only: true
@@ -131,6 +132,8 @@ networks:
 
 volumes:
   data:
+  sentry:
+    name: sentry-status # shared with Sentry's own docker-compose.yml, which fills it
   caddy_data:
   caddy_config:
   plausible-data:
