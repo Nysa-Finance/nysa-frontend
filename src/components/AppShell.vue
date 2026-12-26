@@ -78,7 +78,7 @@ const active = (t) => route.path === t.to || route.path.startsWith(`${t.to}/`) /
           <button
             ref="moreBtn"
             class="n-tab"
-            :class="{ on: more || moreTabs.some(active), open: more }"
+            :class="{ on: moreTabs.some(active), open: more }"
             :aria-expanded="more"
             @click="more = !more"
           >
@@ -150,7 +150,7 @@ const active = (t) => route.path === t.to || route.path.startsWith(`${t.to}/`) /
                 {{ copied ? 'Copied ✓' : 'Copy' }}
               </button>
             </div>
-            <RouterLink to="/portfolio">Portfolio</RouterLink>
+            <RouterLink to="/portfolio" active-class="on">Portfolio</RouterLink>
             <a :href="explorer(state.address)" target="_blank" rel="noopener noreferrer">View on Solscan ↗&#xFE0E;</a>
             <hr class="n-menu-sep" />
             <button class="danger" @click="disconnect">Disconnect</button>
@@ -209,34 +209,8 @@ const active = (t) => route.path === t.to || route.path.startsWith(`${t.to}/`) /
 .more {
   position: relative;
 }
-.more .chev {
-  width: 12px;
-  height: 12px;
-  transition: transform 0.2s;
-}
-.more .open .chev {
-  transform: rotate(180deg);
-}
 .more .n-menu {
   left: 0;
   right: auto;
-}
-.more .n-menu a {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.more .n-menu a.on {
-  background: var(--n-bg-3);
-  color: #fff;
-}
-.more .n-menu img {
-  width: 16px;
-  height: 16px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .more .chev {
-    transition: none;
-  }
 }
 </style>
