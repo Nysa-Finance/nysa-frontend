@@ -2088,6 +2088,7 @@ const once = (path) => {
 export const loadApyHistory = once('/api/apy-history')
 export const loadMarketUpdates = once('/api/market-updates')
 
+export const loadSentry = () => api('/api/sentry')
 export const loadAnalytics = () => api('/api/analytics')
 export const loadLiquidations = () => api('/api/liquidations').then((a) => a.liquidations)
 

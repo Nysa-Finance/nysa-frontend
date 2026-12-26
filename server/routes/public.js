@@ -4,8 +4,10 @@ import { getSnapshot, onSnapshot } from '../market.js'
 import { getFeeReceiverMetadata, getPositions, getVaultHolders } from '../analytics.js'
 import { marketUpdates, marketLiquidations } from '../updates.js'
 import { screeningStatus } from '../screening.js'
+import { readSentry } from '../sentry.js'
 import { read, POINTS, HISTORY } from '../storage.js'
 import { clientIp, send } from '../http.js'
+import { VAULTS } from '../../shared/config.js'
 
 const EMPTY_POINTS = 'address,cumulative_points,last_supplied_usd,last_snapshot_ts\n'
 
@@ -75,6 +77,15 @@ export const publicRoutes = [
         }),
       ])
       send(res, 200, { positions, vaults, feeReceivers: getFeeReceiverMetadata() }, { maxAge: 30 })
+    },
+  ],
+  [
+    'GET',
+    /^\/api\/sentry$/,
+    async (req, res) => {
+      const vault = getSnapshot()?.vaults?.[VAULTS[0].id]
+      if (!vault) return send(res, 503, { error: 'Market data is still loading' })
+      send(res, 200, await readSentry(vault.allocations))
     },
   ],
   ['GET', /^\/api\/fee-receivers$/, (req, res) => send(res, 200, getFeeReceiverMetadata(), { maxAge: 30 })],

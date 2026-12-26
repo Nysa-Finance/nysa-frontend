@@ -49,6 +49,7 @@ backend ── Solana RPC: market cache every 60s (~10 calls) + 3 calls per acco
 | `server/tx-errors.js` | Error log: every transaction that failed to build, relay or execute, grouped by cause (see "Transaction errors") |
 | `server/updates.js` | Market index: admin changes (Market Updates), liquidations and every obligation (address + owner), from chain history |
 | `server/analytics.js` | Analytics page: open market positions with health factor, and each vault's depositors |
+| `server/sentry.js` | Sentry page: reads the `status.json` Sentry writes and joins it with the vault's allocations; missing or older than 60 s is "unavailable", never healthy |
 | `server/snapshot.js` | Daily Farm Points + APY history snapshot |
 | `server/storage.js` | Files in `DATA_DIR` (atomic writes) |
 

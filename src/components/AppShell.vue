@@ -11,16 +11,21 @@ import BlockedWallet from './BlockedWallet.vue'
 const tabs = [
   { to: '/earn', label: 'Earn', icon: '/app/icon-lend.png' },
   { to: '/borrow', label: 'Borrow', icon: '/app/icon-loans.png' },
-  { to: '/portfolio', label: 'Portfolio', icon: '/app/icon-portfolio.png' },
   { to: '/loop', label: 'Loops', icon: '/app/icon-borrow.png' },
-  { to: '/swap', label: 'Buy Collateral', icon: '/app/icon-swap.png' },
+  { to: '/sentry', label: 'Sentry', icon: '/app/icon-sentry.png' },
+  { to: '/portfolio', label: 'Portfolio', icon: '/app/icon-portfolio.png', more: true },
+  { to: '/swap', label: 'Buy Collateral', icon: '/app/icon-swap.png', more: true },
 ]
 const visibleTabs = computed(() =>
   tabs.filter(
     (t) => (t.to !== '/swap' || state.swapVisible) && (t.to !== '/loop' || LOOP_ENABLED || state.loopVisible),
   ),
 )
+const mainTabs = computed(() => visibleTabs.value.filter((t) => !t.more))
+const moreTabs = computed(() => visibleTabs.value.filter((t) => t.more))
 const menu = ref(false)
+const more = ref(false)
+const moreBtn = ref(null)
 const sections = ref(false)
 const copied = ref(false)
 const route = useRoute()
@@ -29,6 +34,7 @@ watch(
   () => {
     sections.value = false
     menu.value = false
+    more.value = false
   },
 )
 // The account menu and the section sheet close on Esc, like every overlay.
@@ -36,7 +42,12 @@ const onKey = (e) => {
   if (e.key === 'Escape') {
     menu.value = false
     sections.value = false
+    if (more.value) moreBtn.value.focus() // the focused link goes away with the menu
+    more.value = false
   }
+}
+const leftMore = (e) => {
+  if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) more.value = false
 }
 onMounted(() => addEventListener('keydown', onKey))
 onBeforeUnmount(() => removeEventListener('keydown', onKey))
@@ -59,10 +70,38 @@ const active = (t) => route.path === t.to || route.path.startsWith(`${t.to}/`) /
     <div v-if="state.loading && !state.loaded" class="n-progress" />
     <header class="n-nav" :class="{ raised: menu }">
       <RouterLink to="/" class="n-brand"><img src="/app/logo.png" alt="" /><span>nysa</span></RouterLink>
-      <nav class="n-tabs">
-        <RouterLink v-for="t in visibleTabs" :key="t.to" :to="t.to" class="n-tab" :class="{ on: active(t) }"
+      <nav class="n-tabs" aria-label="Primary">
+        <RouterLink v-for="t in mainTabs" :key="t.to" :to="t.to" class="n-tab" :class="{ on: active(t) }"
           ><img :src="t.icon" alt="" />{{ t.label }}</RouterLink
         >
+        <div class="more" @focusout="leftMore">
+          <button
+            ref="moreBtn"
+            class="n-tab"
+            :class="{ on: more || moreTabs.some(active), open: more }"
+            :aria-expanded="more"
+            @click="more = !more"
+          >
+            More<svg
+              class="chev"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <div v-if="more" class="n-menu-shade" @click="more = false" />
+          <div v-if="more" class="n-menu">
+            <RouterLink v-for="t in moreTabs" :key="t.to" :to="t.to" :class="{ on: active(t) }" @click="more = false"
+              ><img :src="t.icon" alt="" />{{ t.label }}</RouterLink
+            >
+          </div>
+        </div>
       </nav>
       <div class="n-nav-right">
         <span class="n-pill net"><span class="n-dot" />Solana</span>
@@ -162,3 +201,42 @@ const active = (t) => route.path === t.to || route.path.startsWith(`${t.to}/`) /
     <BlockedWallet />
   </div>
 </template>
+
+<style scoped>
+.n-tabs {
+  overflow: visible; /* the More menu opens below the tabs */
+}
+.more {
+  position: relative;
+}
+.more .chev {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.2s;
+}
+.more .open .chev {
+  transform: rotate(180deg);
+}
+.more .n-menu {
+  left: 0;
+  right: auto;
+}
+.more .n-menu a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.more .n-menu a.on {
+  background: var(--n-bg-3);
+  color: #fff;
+}
+.more .n-menu img {
+  width: 16px;
+  height: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .more .chev {
+    transition: none;
+  }
+}
+</style>

@@ -1,10 +1,11 @@
 <script setup>
 // native <details>: keyboard and screen readers work out of the box
-defineProps({ title: String, open: Boolean })
+// `name`: sections sharing one close each other (one open at a time)
+defineProps({ title: String, open: Boolean, name: String })
 </script>
 
 <template>
-  <details class="n-acc" :open="open">
+  <details class="n-acc" :open="open" :name="name">
     <summary>
       <span class="n-acc-t">{{ title }}</span>
       <span class="n-acc-meta"><slot name="meta" /></span>

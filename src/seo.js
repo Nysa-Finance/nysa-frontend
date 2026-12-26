@@ -18,6 +18,10 @@ const PAGES = {
     'Loops · Nysa',
     'Loop USDY with USDC in one transaction: deposit USDC, borrow USDC against USDY on Kamino, close back to USDC.',
   ],
+  sentry: [
+    'Sentry · Nysa',
+    'Every security check Sentry runs on the markets, tokens and price feeds the RWA Prime vault is exposed to.',
+  ],
   analytics: [
     'Analytics · Nysa',
     'Live protocol metrics, oracle health and open positions of the Nysa markets, read on-chain.',
