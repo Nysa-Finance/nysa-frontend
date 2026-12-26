@@ -11,6 +11,7 @@ main() {
   export RELEASE
   docker compose up -d --build --pull always --remove-orphans # if the build or tests fail, the running version stays up
   docker image prune -f >/dev/null
+  docker builder prune -f --filter until=168h >/dev/null || true # the build cache grew to 36 GB; a week's worth keeps builds fast
   echo "deployed $(git rev-parse --short HEAD)"
 }
 main "$@"
