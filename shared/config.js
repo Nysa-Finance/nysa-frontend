@@ -5,7 +5,8 @@
 // `reserves` is the market's own Kamino reserve of each token: two markets lending USDC each have their own.
 // Swaps need a fee token account per token, SWAP_FEE_ACCOUNT_<NAME>, in .env and docker-compose.yml (swap stays off
 // until every swap token has one); a route through a DEX not in server/program-policy.js is refused.
-export const TOS_URL = 'https://nysa-finance.gitbook.io/nysa/protocol-info/term-of-service'
+export const DOCS_URL = 'https://nysa-finance.gitbook.io/nysa'
+export const TOS_URL = `${DOCS_URL}/protocol-info/term-of-service`
 // Public by design (it ships in the page): the project's allowed domains on Reown stop others from using it.
 export const WALLETCONNECT_PROJECT_ID = 'fe76c05c2791f7d71839bb257f55afb5'
 // Loops are released to everyone (once NYSA_LOOP_RISK_OWNER / _APPROVED_AT are set); a betaOnly loop stays with LOOP_WALLETS

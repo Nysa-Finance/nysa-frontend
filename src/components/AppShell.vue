@@ -2,52 +2,46 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { state, disconnect } from '../store.js'
-import { LOOP_ENABLED, explorer } from '../../shared/config.js'
+import { explorer } from '../../shared/config.js'
 import { short } from '../../shared/format.js'
+import { medium, narrow } from '../narrow.js'
+import NDialog from './NDialog.vue'
+import SideNav from './SideNav.vue'
 import ConnectModal from './ConnectModal.vue'
 import WalletHandoff from './WalletHandoff.vue'
 import BlockedWallet from './BlockedWallet.vue'
 
-const tabs = [
-  { to: '/earn', label: 'Earn', icon: '/app/icon-lend.png' },
-  { to: '/borrow', label: 'Borrow', icon: '/app/icon-loans.png' },
-  { to: '/loop', label: 'Loops', icon: '/app/icon-borrow.png' },
-  { to: '/sentry', label: 'Sentry', icon: '/app/icon-sentry.png' },
-  { to: '/portfolio', label: 'Portfolio', icon: '/app/icon-portfolio.png', more: true },
-  { to: '/swap', label: 'Buy Collateral', icon: '/app/icon-swap.png', more: true },
-]
-const visibleTabs = computed(() =>
-  tabs.filter(
-    (t) => (t.to !== '/swap' || state.swapVisible) && (t.to !== '/loop' || LOOP_ENABLED || state.loopVisible),
-  ),
-)
-const mainTabs = computed(() => visibleTabs.value.filter((t) => !t.more))
-const moreTabs = computed(() => visibleTabs.value.filter((t) => t.more))
 const menu = ref(false)
-const more = ref(false)
-const moreBtn = ref(null)
-const sections = ref(false)
+const drawer = ref(false) // the sections on phones
+// The sidebar as a strip of icons: always where the page needs the room, elsewhere if the visitor chose it.
+const STRIP_KEY = 'nysa-sidebar-strip'
+const chosen = ref(false)
+try {
+  chosen.value = localStorage.getItem(STRIP_KEY) === '1'
+} catch {
+  /* storage blocked: it starts open */
+}
+const strip = computed(() => medium.value || chosen.value)
+function toggleStrip() {
+  chosen.value = !chosen.value
+  try {
+    localStorage.setItem(STRIP_KEY, chosen.value ? '1' : '0')
+  } catch {
+    /* storage blocked: the choice lasts until the page is reloaded */
+  }
+}
 const copied = ref(false)
 const route = useRoute()
 watch(
   () => route.path,
   () => {
-    sections.value = false
+    drawer.value = false
     menu.value = false
-    more.value = false
   },
 )
-// The account menu and the section sheet close on Esc, like every overlay.
+// The account menu closes on Esc, like every overlay.
 const onKey = (e) => {
-  if (e.key === 'Escape') {
-    menu.value = false
-    sections.value = false
-    if (more.value) moreBtn.value.focus() // the focused link goes away with the menu
-    more.value = false
-  }
-}
-const leftMore = (e) => {
-  if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) more.value = false
+  if (e.key === 'Escape') menu.value = false
 }
 onMounted(() => addEventListener('keydown', onKey))
 onBeforeUnmount(() => removeEventListener('keydown', onKey))
@@ -62,47 +56,39 @@ async function copyAddress() {
     /* clipboard refused: nothing to do */
   }
 }
-const active = (t) => route.path === t.to || route.path.startsWith(`${t.to}/`) // a vault or market page keeps its tab lit
 </script>
 
 <template>
-  <div class="n-app">
+  <div class="n-app" :class="{ strip }">
     <div v-if="state.loading && !state.loaded" class="n-progress" />
-    <header class="n-nav" :class="{ raised: menu }">
-      <RouterLink to="/" class="n-brand"><img src="/app/logo.png" alt="" /><span>nysa</span></RouterLink>
-      <nav class="n-tabs" aria-label="Primary">
-        <RouterLink v-for="t in mainTabs" :key="t.to" :to="t.to" class="n-tab" :class="{ on: active(t) }"
-          ><img :src="t.icon" alt="" />{{ t.label }}</RouterLink
+    <aside v-if="!narrow" class="side">
+      <div class="side-head">
+        <RouterLink to="/" class="n-brand" aria-label="nysa"
+          ><img src="/app/logo.png" alt="" /><span v-if="!strip">nysa</span></RouterLink
         >
-        <div class="more" @focusout="leftMore">
-          <button
-            ref="moreBtn"
-            class="n-tab"
-            :class="{ on: moreTabs.some(active), open: more }"
-            :aria-expanded="more"
-            @click="more = !more"
-          >
-            More<svg
-              class="chev"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </button>
-          <div v-if="more" class="n-menu-shade" @click="more = false" />
-          <div v-if="more" class="n-menu">
-            <RouterLink v-for="t in moreTabs" :key="t.to" :to="t.to" :class="{ on: active(t) }" @click="more = false"
-              ><img :src="t.icon" alt="" />{{ t.label }}</RouterLink
-            >
-          </div>
-        </div>
-      </nav>
+        <button
+          v-if="!medium"
+          class="icon-btn"
+          :aria-label="strip ? 'Expand sidebar' : 'Collapse sidebar'"
+          :aria-expanded="!strip"
+          @click="toggleStrip"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM10 5v14" /></svg>
+        </button>
+      </div>
+      <SideNav :strip="strip" />
+    </aside>
+    <header class="n-nav" :class="{ raised: menu }">
+      <button
+        class="icon-btn menu-btn"
+        aria-label="Open menu"
+        aria-haspopup="dialog"
+        :aria-expanded="drawer"
+        @click="drawer = true"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+      </button>
+      <RouterLink to="/" class="n-brand"><img src="/app/logo.png" alt="" /><span>nysa</span></RouterLink>
       <div class="n-nav-right">
         <span class="n-pill net"><span class="n-dot" />Solana</span>
         <button v-if="!state.address" class="n-btn-grad" @click="state.connectOpen = true">Connect wallet</button>
@@ -173,29 +159,17 @@ const active = (t) => route.path === t.to || route.path.startsWith(`${t.to}/`) /
         <RouterLink to="/analytics">Analytics</RouterLink><RouterLink to="/liquidations">Liquidations</RouterLink>
       </nav>
     </footer>
-    <div v-if="sections" class="n-fab-shade" @click="sections = false" />
-    <nav v-if="sections" class="n-fab-menu" aria-label="Sections">
-      <RouterLink v-for="t in visibleTabs" :key="t.to" :to="t.to" :class="{ on: active(t) }" @click="sections = false"
-        ><img :src="t.icon" alt="" />{{ t.label }}</RouterLink
-      >
-    </nav>
-    <button
-      class="n-fab"
-      :aria-expanded="sections"
-      :aria-label="sections ? 'Close menu' : 'Open menu'"
-      @click="sections = !sections"
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.4"
-        stroke-linecap="round"
-        aria-hidden="true"
-      >
-        <path d="M12 5v14M5 12h14" />
-      </svg>
-    </button>
+    <NDialog v-if="drawer && narrow" class="drawer" aria-label="Menu" @close="drawer = false">
+      <div class="side-head">
+        <RouterLink to="/" class="n-brand" @click="drawer = false"
+          ><img src="/app/logo.png" alt="" /><span>nysa</span></RouterLink
+        >
+        <button class="icon-btn" aria-label="Close menu" autofocus @click="drawer = false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <SideNav @click="drawer = false" />
+    </NDialog>
     <ConnectModal v-if="state.connectOpen" @close="state.connectOpen = false" />
     <WalletHandoff />
     <BlockedWallet />
@@ -203,14 +177,118 @@ const active = (t) => route.path === t.to || route.path.startsWith(`${t.to}/`) /
 </template>
 
 <style scoped>
-.n-tabs {
-  overflow: visible; /* the More menu opens below the tabs */
+.n-app {
+  --side: 232px;
 }
-.more {
-  position: relative;
+.n-app.strip {
+  --side: 68px;
 }
-.more .n-menu {
-  left: 0;
-  right: auto;
+.side,
+.drawer {
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px 20px;
+}
+.side {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--side);
+  z-index: 40;
+  border-right: 1px solid var(--n-line);
+  background: var(--n-bg);
+  overflow: hidden auto;
+}
+.side-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  height: 76px;
+  margin-bottom: 12px;
+  padding-left: 6px;
+}
+.strip .side .side-head {
+  flex-direction: column;
+  gap: 8px;
+  height: auto;
+  padding: 21px 0 0;
+}
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--n-text-3);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.icon-btn:hover {
+  color: #fff;
+  background: var(--n-bg-3);
+}
+.icon-btn:focus-visible,
+.n-brand:focus-visible {
+  outline: 2px solid var(--n-pink);
+  outline-offset: 2px;
+}
+.icon-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.menu-btn {
+  display: none;
+}
+@media (min-width: 861px) {
+  .n-app {
+    padding-left: var(--side);
+  }
+  .n-nav > .n-brand {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  .menu-btn {
+    display: grid;
+    margin-left: -10px;
+  }
+  .icon-btn {
+    width: 42px;
+    height: 42px;
+    color: #fff;
+  }
+  .icon-btn svg {
+    width: 24px;
+    height: 24px;
+  }
+}
+.drawer {
+  width: min(300px, 82vw);
+  height: 100dvh;
+  max-height: none;
+  margin: 0 auto 0 0;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  border-width: 0 1px 0 0;
+  border-radius: 0 16px 16px 0;
+  animation: n-drawer 0.2s ease-out;
+}
+@keyframes n-drawer {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    animation: none;
+  }
+  .icon-btn {
+    transition: none;
+  }
 }
 </style>

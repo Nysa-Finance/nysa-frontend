@@ -387,8 +387,8 @@ section {
 }
 .two {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr)); /* side by side once both tables fit */
+  gap: 0 24px;
 }
 .wait {
   margin-bottom: 40px;
@@ -456,12 +456,6 @@ section {
 }
 .faq p + p {
   margin-top: 10px;
-}
-@media (max-width: 1360px) {
-  .two {
-    grid-template-columns: 1fr;
-    gap: 0;
-  }
 }
 @media (max-width: 860px) {
   .n-tr > .n-cell::before {
