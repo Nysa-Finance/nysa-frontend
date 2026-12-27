@@ -7,7 +7,7 @@ const DEFAULT = 'Deposit USDC in curated vaults, or borrow against tokenized rea
 
 const PAGES = {
   earn: [
-    'Nysa — The New Frontiers of DeFi Vault Curation',
+    'Nysa | The New Frontiers of DeFi Vaults',
     'Earn yield on USDC in Nysa-curated Kamino vaults, lent against tokenized real-world assets like Ondo USDY on Solana.',
   ],
   borrow: ['Borrow · Nysa', 'Borrow USDC against tokenized real-world assets like Ondo USDY on Solana.'],
