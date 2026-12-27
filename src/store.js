@@ -119,6 +119,7 @@ export const state = reactive({
   loading: true,
   error: null,
   walletError: null,
+  walletRead: false, // the connected wallet's balances and positions have been read at least once
   reserves: {},
   rewards: {},
   address: null,
@@ -324,6 +325,7 @@ export async function loadAccount(fresh = false) {
     state.claimable = a.claimable
     state.vaultPositions = a.vaults ?? {}
     state.walletError = null
+    state.walletRead = true
     return a
   } catch (e) {
     console.error('[account]', e)
@@ -346,6 +348,7 @@ function setAccount(w, acc) {
   state.claimable = {}
   state.vaultPositions = {}
   state.walletError = null
+  state.walletRead = false
   if (acc) loadAccount()
   loadSwapVisibility()
 }

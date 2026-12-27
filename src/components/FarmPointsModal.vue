@@ -45,8 +45,9 @@ onMounted(loadPoints)
         No points for <b>{{ short(state.address, 6) }}</b> yet. Deposit in this market: your first points appear within
         about two hours (snapshots run every hour).
       </div>
-      <div v-else class="fp-you-note">
-        <button class="fp-connect" @click="state.connectOpen = true">Connect a wallet</button> to see your position.
+      <div v-else class="fp-you-note ask">
+        Connect a wallet to see your points.
+        <button class="n-btn-sm" @click="state.connectOpen = true">Connect wallet</button>
       </div>
     </div>
     <div v-if="error" class="n-empty fp-block">{{ error }}</div>
@@ -125,12 +126,13 @@ onMounted(loadPoints)
   color: var(--n-text-3);
   font-size: 13px;
 }
-.fp-connect {
-  color: var(--n-pink);
-  font-weight: 500;
-}
-.fp-connect:hover {
-  text-decoration: underline;
+.fp-you-note.ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
 }
 .fp-you-note b {
   color: var(--n-text-2);

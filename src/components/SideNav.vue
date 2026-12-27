@@ -11,7 +11,7 @@ const GROUPS = [
   {
     label: 'Earn',
     links: [
-      { to: '/earn', label: 'Vaults', icon: 'icon-vault.svg' },
+      { to: '/earn', label: 'Vaults', icon: 'icon-lend.png' },
       { to: '/loop', label: 'Loops', icon: 'icon-borrow.png' },
     ],
   },

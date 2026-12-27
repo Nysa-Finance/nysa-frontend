@@ -236,7 +236,7 @@ onUnmounted(() => {
         />
       </div>
       <div class="row small">
-        <span>Available: {{ balanceOf(input) == null ? '-' : fmt(input, balanceOf(input)) }}</span>
+        <span>Available: {{ balanceOf(input) == null ? '—' : fmt(input, balanceOf(input)) }}</span>
         <span class="n-quick">
           <button :disabled="busy || balanceOf(input) == null" @click="fill(2n)">50%</button>
           <button :disabled="busy || balanceOf(input) == null" @click="fill(1n)">Max</button>
@@ -260,7 +260,7 @@ onUnmounted(() => {
         }}</output>
       </div>
       <div class="row small">
-        <span>Available: {{ balanceOf(output) == null ? '-' : fmt(output, balanceOf(output)) }}</span>
+        <span>Available: {{ balanceOf(output) == null ? '—' : fmt(output, balanceOf(output)) }}</span>
       </div>
     </div>
 
