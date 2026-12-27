@@ -17,6 +17,7 @@ import {
 import { healthFactor } from '../../shared/finance.js'
 import TokenIcon from '../components/TokenIcon.vue'
 import FarmPointsModal from '../components/FarmPointsModal.vue'
+import WalletEmpty from '../components/WalletEmpty.vue'
 import TxProgress from '../components/TxProgress.vue'
 import {
   loopPortfolioTotals,
@@ -28,7 +29,7 @@ import {
 
 const router = useRouter()
 const view = ref('deposits')
-const on = computed(() => !!state.address)
+const on = computed(() => state.walletRead) // connected, and its positions are known
 const loopPositions = computed(() => state.loopPositions ?? [])
 // What USDY and the like earn through their price, by token id, as the Loop page shows it.
 const yields = ref({})
@@ -173,7 +174,6 @@ const claim = (m) => runClaim([{ label: 'Claim rewards', run: () => claimRewards
     <h1 class="n-h1">Portfolio</h1>
     <p class="n-sub">Track your positions across all markets</p>
   </div>
-  <div v-if="!on" class="n-banner">Connect a wallet to see your positions.</div>
 
   <div class="n-stats stat-4">
     <div class="n-stat">
@@ -285,8 +285,7 @@ const claim = (m) => runClaim([{ label: 'Claim rewards', run: () => claimRewards
       <div>Value</div>
       <div />
     </div>
-    <div v-if="!on" class="n-empty">Connect a wallet to see your deposits.</div>
-    <div v-else-if="!deposits.length && !vaultDeposits.length" class="n-empty">No active deposits.</div>
+    <WalletEmpty v-if="!deposits.length && !vaultDeposits.length" what="deposits">No active deposits.</WalletEmpty>
     <template v-else
       ><div v-for="d in vaultDeposits" :key="d.v.id" class="n-tr dp-grid">
         <div class="n-cell" data-label="Market">
@@ -325,8 +324,7 @@ const claim = (m) => runClaim([{ label: 'Claim rewards', run: () => claimRewards
       <div>Health factor</div>
       <div />
     </div>
-    <div v-if="!on" class="n-empty">Connect a wallet to see your loans.</div>
-    <div v-else-if="!loans.length" class="n-empty">No active loans.</div>
+    <WalletEmpty v-if="!loans.length" what="loans">No active loans.</WalletEmpty>
     <template v-else
       ><div v-for="l in loans" :key="l.m.id + l.t.token_id" class="n-tr pl-grid">
         <div class="n-cell n-asset" data-label="Loan">

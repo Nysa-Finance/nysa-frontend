@@ -81,7 +81,7 @@ function setLtv(target) {
 
 const noData = 'Protocol data could not be read — actions are disabled until it recovers.'
 const borrowWarning = computed(() => {
-  if (!on.value) return 'Connect a Solana wallet to continue.'
+  if (!on.value) return null // the submit asks for the wallet
   if (!loanRow.value) return noData
   if (collUsd.value <= 0 && !num(deposit.value))
     return `Deposit ${props.collateralTokens.map((t) => t.name).join(' or ')} as collateral before borrowing.`
@@ -95,7 +95,7 @@ const borrowWarning = computed(() => {
   return null
 })
 const repayWarning = computed(() => {
-  if (!on.value) return 'Connect a Solana wallet to continue.'
+  if (!on.value) return null // the submit asks for the wallet
   if (!loanRow.value) return noData
   if (debt.value <= 0) return `You have no ${loan.value.name} debt to repay.`
   const name = loan.value.name
@@ -269,7 +269,8 @@ async function submitRepay() {
           <span class="k">Value</span><span class="v">{{ usdFull(borrowUsd) }}</span>
         </div>
         <p v-if="borrowWarning" class="n-warn" style="margin-bottom: 16px">{{ borrowWarning }}</p>
-        <button class="n-btn-block" :disabled="!canBorrow" @click="submitBorrow">
+        <button v-if="!on" class="n-btn-block" @click="state.connectOpen = true">Connect wallet</button>
+        <button v-else class="n-btn-block" :disabled="!canBorrow" @click="submitBorrow">
           {{ num(deposit) > 0 ? 'Deposit & borrow' : 'Borrow' }} {{ loan.name }}
         </button>
       </div>
@@ -317,7 +318,8 @@ async function submitRepay() {
         all but a tiny balance. Add a little {{ loan.name }} to your wallet to close the loan completely.
       </p>
       <p v-if="repayWarning" class="n-warn" style="margin-bottom: 16px">{{ repayWarning }}</p>
-      <button class="n-btn-block" :disabled="!canRepay" @click="submitRepay">Repay {{ loan.name }}</button>
+      <button v-if="!on" class="n-btn-block" @click="state.connectOpen = true">Connect wallet</button>
+      <button v-else class="n-btn-block" :disabled="!canRepay" @click="submitRepay">Repay {{ loan.name }}</button>
       <div class="n-rule to-withdraw">
         <span>Looking to withdraw your collateral?</span>
         <RouterLink

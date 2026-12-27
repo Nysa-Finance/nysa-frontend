@@ -8,6 +8,7 @@ import { floorTo } from '../../shared/finance.js'
 import { loopPreviewRequestMatches } from '../loop-preview-request.js'
 import { loopPositionView, selectedLoopCloseReadiness } from '../loop-positions.js'
 import TokenIcon from '../components/TokenIcon.vue'
+import WalletEmpty from '../components/WalletEmpty.vue'
 import LoopTable from '../components/LoopTable.vue'
 import LoopPositionCard from '../components/LoopPositionCard.vue'
 import LoopEarnings from '../components/LoopEarnings.vue'
@@ -428,7 +429,7 @@ const USER_REASONS = new Set([
 const quoted = computed(() => previewIsCurrent.value && !!preview.value)
 // The preview needs only an amount; opening also needs the Kamino setup and no blocker.
 const status = computed(() => {
-  if (!state.address) return 'Connect a wallet to open a loop.'
+  if (!state.address) return null // the submit asks for the wallet
   // Kamino keeps one Multiply position per wallet and pair
   if (positions.value.some((p) => p.market.id === loop.value.market))
     return 'You already have an open loop. Close it to open a new one.'
@@ -452,7 +453,9 @@ const status = computed(() => {
       : "Loops aren't open on Nysa yet."
   return null
 })
-const canAct = computed(() => !acting.value && !status.value && !!openReadiness.value?.executionEnabled)
+const canAct = computed(
+  () => !!state.address && !acting.value && !status.value && !!openReadiness.value?.executionEnabled,
+)
 const quoteAge = computed(() =>
   quotedAt.value && quoted.value ? Math.max(0, Math.round((clock.value - quotedAt.value) / 1000)) : null,
 )
@@ -501,7 +504,9 @@ onMounted(() => {
 
     <template v-else>
       <div v-if="!positions.length" class="n-table">
-        <div class="n-empty">No open loops yet. <button class="link" @click="tab = 'loops'">Explore loops</button></div>
+        <WalletEmpty what="loops" :unread="Object.values(state.loopPositionReadStatus).includes('unavailable')"
+          >No open loops yet. <button class="link" @click="tab = 'loops'">Explore loops</button></WalletEmpty
+        >
       </div>
       <LoopPositionCard
         v-for="{ position, view } in positionCards"
@@ -648,7 +653,8 @@ onMounted(() => {
           ></label
         >
 
-        <button class="n-btn-block go" :disabled="!canAct" @click="openLoop">
+        <button v-if="!state.address" class="n-btn-block go" @click="state.connectOpen = true">Connect wallet</button>
+        <button v-else class="n-btn-block go" :disabled="!canAct" @click="openLoop">
           {{ acting ? 'Opening…' : `Loop ${lev(leverage)}` }}
         </button>
         <p v-if="status" class="why">{{ status }}</p>

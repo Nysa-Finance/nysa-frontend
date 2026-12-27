@@ -41,7 +41,7 @@ const capRoom = computed(() =>
 )
 
 const warning = computed(() => {
-  if (!on.value) return 'Connect a Solana wallet to continue.'
+  if (!on.value) return null // the submit asks for the wallet
   if (!state.loaded || !row.value) return 'Protocol data could not be read — actions are disabled until it recovers.'
   const a = num(amount.value)
   if (!a) return null
@@ -152,7 +152,8 @@ async function submit() {
       <span class="k">Value</span><span class="v">{{ usdFull(value) }}</span>
     </div>
     <p v-if="warning" class="n-warn" style="margin-bottom: 16px">{{ warning }}</p>
-    <button class="n-btn-block" :disabled="!canSubmit" @click="submit">
+    <button v-if="!on" class="n-btn-block" @click="state.connectOpen = true">Connect wallet</button>
+    <button v-else class="n-btn-block" :disabled="!canSubmit" @click="submit">
       {{ tab === 'withdraw' ? 'Withdraw' : 'Deposit' }} {{ token.name }}
     </button>
     <TxProgress :tx="tx" @dismiss="reset" />

@@ -47,8 +47,7 @@ async function loadInfo() {
 onMounted(loadInfo)
 
 const warning = computed(() => {
-  if (!on.value) return 'Connect a Solana wallet to continue.'
-  if (!info.value) return null
+  if (!on.value || !info.value) return null
   const a = num(amount.value)
   if (!a) return null
   if (a > balance.value) return `You only hold ${amt(balance.value)} ${debt.name}.`
@@ -65,7 +64,7 @@ watch([amount, info, on], () => {
   quote.value = null
   quoteError.value = null
   const a = num(amount.value)
-  if (!a || warning.value || !info.value?.liquidatable) return
+  if (!on.value || !a || warning.value || !info.value?.liquidatable) return
   timer = setTimeout(async () => {
     const id = ++seq
     quoting.value = true
@@ -190,7 +189,8 @@ async function submit() {
       </p>
 
       <p v-if="warning || quoteError" class="n-warn">{{ warning || quoteError }}</p>
-      <button class="n-btn-block" :disabled="!canSubmit" @click="submit">Liquidate</button>
+      <button v-if="!on" class="n-btn-block" @click="state.connectOpen = true">Connect wallet</button>
+      <button v-else class="n-btn-block" :disabled="!canSubmit" @click="submit">Liquidate</button>
     </template>
     <TxProgress :tx="tx" @dismiss="reset" />
   </NDialog>
