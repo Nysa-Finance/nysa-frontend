@@ -3,12 +3,11 @@
 import { marketById, vaultById } from '../shared/config.js'
 
 const SITE = 'https://app.nysa.finance'
-const DEFAULT =
-  'Deposit and borrow against tokenized real-world assets on Solana: deposit USDC or borrow against USDY in curated Kamino markets.'
+const DEFAULT = 'Deposit USDC in curated vaults, or borrow against tokenized real-world assets on Solana.'
 
 const PAGES = {
   earn: [
-    'Nysa — Transparent curation of Lending Markets for the Tokenized Economy',
+    'Nysa — The New Frontiers of DeFi Vault Curation',
     'Earn yield on USDC in Nysa-curated Kamino vaults, lent against tokenized real-world assets like Ondo USDY on Solana.',
   ],
   borrow: ['Borrow · Nysa', 'Borrow USDC against tokenized real-world assets like Ondo USDY on Solana.'],
