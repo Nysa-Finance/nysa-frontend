@@ -7,9 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "typecheck": "tsc",
     "test:e2e": "node tests/e2e/fork.test.js",
     "format": "prettier --write src shared server scripts",
-    "test": "NYSA_FEE_BPS=10 node --test --test-reporter=dot 'src/**/*.test.js' 'shared/**/*.test.js' 'server/**/*.test.js' 'scripts/**/*.test.js' vendor/bigint-buffer/test.js",
+    "test": "NYSA_FEE_BPS=10 node --test --test-reporter=dot 'src/**/*.test.js' 'shared/**/*.test.ts' 'server/**/*.test.js' 'scripts/**/*.test.js' vendor/bigint-buffer/test.js",
     "server": "node --env-file-if-exists=.env server/main.js",
     "simulate:swap-fees": "node scripts/simulate-swap-fees.js",
     "setup:loop-fork": "node scripts/setup-loop-fork.js",
@@ -38,8 +39,10 @@
     "vue-router": "^4.4.0"
   },
   "devDependencies": {
+    "@types/node": "26.6.2",
     "@vitejs/plugin-vue": "^6.0.9",
     "prettier": "3.10.1",
+    "typescript": "5.9.3",
     "vite": "^8.3.1"
   },
   "overrides": {

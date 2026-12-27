@@ -1,8 +1,8 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { borrowRateAt, supplyRateAt } from '../../shared/finance.js'
-import { pct } from '../../shared/format.js'
-import { niceTicks } from '../../shared/chart.js'
+import { borrowRateAt, supplyRateAt } from '../../shared/finance.ts'
+import { pct } from '../../shared/format.ts'
+import { niceTicks } from '../../shared/chart.ts'
 
 const props = defineProps({ irm: Object, utilization: Number })
 const BORROW = '#EC008C'

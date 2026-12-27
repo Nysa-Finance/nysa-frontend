@@ -1,6 +1,6 @@
 <script setup>
 import { state } from '../store.js'
-import { short } from '../../shared/format.js'
+import { short } from '../../shared/format.ts'
 import NDialog from './NDialog.vue'
 </script>
 

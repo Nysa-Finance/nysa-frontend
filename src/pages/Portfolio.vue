@@ -3,7 +3,7 @@ import { event } from '../analytics.js'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { state, rowOf, priceOf, loadPoints, myPoints, riskOf, claimRewards, useTx } from '../store.js'
-import { LIVE, LOOPS, LOOP_ENABLED, VAULTS, loopByMarket, loopMarket, tok, tokensOf } from '../../shared/config.js'
+import { LIVE, LOOPS, LOOP_ENABLED, VAULTS, loopByMarket, loopMarket, tok, tokensOf } from '../../shared/config.ts'
 import {
   usd,
   usdFull,
@@ -13,8 +13,8 @@ import {
   hfColor as hfTone,
   healthLevel,
   leverageText,
-} from '../../shared/format.js'
-import { healthFactor } from '../../shared/finance.js'
+} from '../../shared/format.ts'
+import { healthFactor } from '../../shared/finance.ts'
 import TokenIcon from '../components/TokenIcon.vue'
 import FarmPointsModal from '../components/FarmPointsModal.vue'
 import WalletEmpty from '../components/WalletEmpty.vue'

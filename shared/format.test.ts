@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { usd, pct, compact, hfText, dur, amt, cleanAmount, num, leverageText, healthLevel } from './format.js'
+import { usd, pct, compact, hfText, dur, amt, cleanAmount, num, leverageText, healthLevel } from './format.ts'
 
 assert.equal(usd(0.81), '$0.81')
 assert.equal(usd(6600), '$6.6K')

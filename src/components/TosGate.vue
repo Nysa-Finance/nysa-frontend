@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import NDialog from './NDialog.vue'
 import { acceptTos } from '../store.js'
-import { TOS_URL } from '../../shared/config.js'
+import { TOS_URL } from '../../shared/config.ts'
 const agreed = ref(false)
 </script>
 

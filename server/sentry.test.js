@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { sentryView } from './sentry.js'
-import { TOKENS } from '../shared/config.js'
+import { TOKENS } from '../shared/config.ts'
 
 const NOW = 1_800_000_000
 const USDY = TOKENS['svm-usdy'].mint

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { niceTicks, pieSlices, arcPath } from './chart.js'
+import { niceTicks, pieSlices, arcPath } from './chart.ts'
 
 assert.deepEqual(niceTicks(11.33), { top: 12, ticks: [0, 2, 4, 6, 8, 10, 12] })
 // Vault allocation pie: shares and arcs; a single allocation fills the circle.

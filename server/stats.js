@@ -1,5 +1,5 @@
 // Earn page headline numbers from public APIs: TVL as DefiLlama lists Nysa, depositors as Kamino counts vault holders.
-import { VAULTS } from '../shared/config.js'
+import { VAULTS } from '../shared/config.ts'
 
 const EVERY_MS = 10 * 60_000
 let at = 0

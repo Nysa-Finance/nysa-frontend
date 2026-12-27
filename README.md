@@ -6,6 +6,7 @@ A from-scratch rebuild of https://app.nysa.finance: a Vue 3 + Vite frontend and 
 npm install
 npm run dev     # http://localhost:5173, /api proxied to the deployed backend (API_TARGET to override)
 npm run server  # backend on :3000 (needs SOLANA_RPC in .env)
+npm run typecheck  # types of the folders already in TypeScript (tsconfig.json "include")
 npm test        # formatter, lending/rewards math and instruction-decoding checks
 npm run test:e2e  # transactions landed on a local mainnet fork (needs surfpool), ~1-2 min
 ```
@@ -64,7 +65,7 @@ cost RPC calls are rate-limited per client IP (Cloudflare's `CF-Connecting-IP`).
 (`/api/events`); a browser turned away polls `/api/market` instead. The server never holds keys.
 
 Liquidating a sanctioned borrower's loan is refused too. The liquidation bonus shown is what a liquidator can
-actually get (`liquidationBonusRange` in `shared/finance.js`), not the configured maximum. Docker images (by digest) and GitHub
+actually get (`liquidationBonusRange` in `shared/finance.ts`), not the configured maximum. Docker images (by digest) and GitHub
 Actions (by commit) are pinned; Dependabot proposes updates as pull requests.
 
 Deploys without errors: `scripts/deploy.sh` builds the new image while the old container serves, then swaps them.
@@ -215,7 +216,7 @@ Mobile browsers have no wallet extensions (`src/wallets.js`):
 Wallet apps that support WalletConnect for Solana (Trust Wallet, Exodus, OKX, Bitget, Ledger Live, …) connect from any
 device (`src/walletconnect.js`): Reown's AppKit modal shows the QR code and the list of 160+ wallets (on a phone it opens
 the chosen app), as on Kamino.
-- Shown only when `WALLETCONNECT_PROJECT_ID` (`shared/config.js`) is set (Reown project; allowed domain `app.nysa.finance`).
+- Shown only when `WALLETCONNECT_PROJECT_ID` (`shared/config.ts`) is set (Reown project; allowed domain `app.nysa.finance`).
 - The connection is ours (`manualWCControl`): one `@walletconnect/universal-provider`, the same version AppKit uses (both
   pinned), wrapped as a Wallet Standard wallet so the store treats it like the others; the session survives reloads.
   Both Solana mainnet ids are accepted (the genesis hash and the truncated one some wallets still use). Loaded only
@@ -228,7 +229,7 @@ the chosen app), as on Kamino.
 - CSP (Caddyfile): WalletConnect relay/verify/rpc, `api.web3modal.org` (wallet list, icons as `blob:`), `fonts.reown.com`.
 
 ## Earn vaults
-Lending goes through Nysa-curated Kamino Earn vaults (kVaults), e.g. **RWA Prime** (`VAULTS` in `shared/config.js`: address,
+Lending goes through Nysa-curated Kamino Earn vaults (kVaults), e.g. **RWA Prime** (`VAULTS` in `shared/config.ts`: address,
 URL id and description only). `server/vault.js` reads each vault with the market cache: allocations, holdings, value per
 share, utilization and APY; its **exposure** (the markets it is allocated to and their collateral) comes from the on-chain allocation.
 - APY = supply APY (invested share × each reserve's supply APY, `getVaultActualAPY`) + rewards APY: the vault's
@@ -239,7 +240,7 @@ share, utilization and APY; its **exposure** (the markets it is allocated to and
   15 minutes; the Exposure donut splits uninvested tokens into the buffer and what is awaiting sync.
 - `/earn`: vaults with network, infra (Kamino), APY (⚡ breakdown), exposure (collateral icons), Total Deposits (the
   vault's AUM: invested in its markets or waiting in the vault); a row (a card on mobile) opens the vault.
-- `/earn/:id`: Exposure (allocation donut, `pieSlices`/`arcPath` in `shared/chart.js`, and markets), Realized APY from the vault's
+- `/earn/:id`: Exposure (allocation donut, `pieSlices`/`arcPath` in `shared/chart.ts`, and markets), Realized APY from the vault's
   share value, Market Updates of the vault and its exposure markets, Fees (management, performance, withdrawal) and
   Addresses (vault, admin, allocation admin, oracle); rewards boost card; Deposit / Withdraw panel (`VaultPanel.vue`).
 - Transactions `vault-deposit` (min shares out, then `invest` into the allocated reserves in the same transaction, sized
@@ -262,8 +263,8 @@ wallet's unclaimed rewards (`kind: 'claim'`, one transaction harvesting every pe
 Points accrue as **supplied USD × days**: each snapshot (every 12 hours, 00:00 and 12:00 UTC) adds `last_supplied_usd × days since last snapshot` to every wallet's total,
 then records its current vanilla and Multiply deposits (including USDY collateral) in the Nysa Kamino market and its Earn
 vault shares (valued at the vault's share value; depositors found by the market index). Multiply collateral increases
-counted gross supplied deposits under this unchanged formula. Logic: `snapshotPoints` in `shared/points.js` (tested).
-Only wallets with deposits in the Nysa market(s) and vaults listed in `shared/config.js` are tracked. Run a snapshot by hand:
+counted gross supplied deposits under this unchanged formula. Logic: `snapshotPoints` in `shared/points.ts` (tested).
+Only wallets with deposits in the Nysa market(s) and vaults listed in `shared/config.ts` are tracked. Run a snapshot by hand:
 `docker compose exec app node server/snapshot.js`.
 
 Backup: `.github/workflows/points-backup.yml` copies the points CSV to Cloudflare R2 every 6 hours, read from the VPS over
@@ -283,7 +284,7 @@ An older copy loses no accrual: the next snapshot credits the whole gap since it
 The first snapshot of each 12-hour UTC block also appends, per reserve, the value of one deposit share (liquidity per Kamino cToken), the APYs and the
 utilization to `market-history/history.json`, plus the reserve's creation time (share value is exactly 1 then); and per
 Earn vault, its tokens per share (`vaults` in that file). The vault page shows 30D / 7D realized APY (share-value growth over the window, annualised) next to the live APY, and a daily chart.
-Math: `realizedApy` / `windowApy` / `dailyApySeries` in `shared/finance.js` (tested).
+Math: `realizedApy` / `windowApy` / `dailyApySeries` in `shared/finance.ts` (tested).
 
 ## Market Updates
 `/api/market-updates` lists admin changes to the market and its reserves (LTVs, rate curve, oracles, caps, status, market settings…),

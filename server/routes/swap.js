@@ -2,7 +2,7 @@
 import { isAddress } from '@solana/kit'
 import { getSnapshot } from '../market.js'
 import { sendSigned, UserError } from '../tx.js'
-import { TOKENS } from '../../shared/config.js'
+import { TOKENS } from '../../shared/config.ts'
 import { buildSwap, configuredFeeAccountForMint, FEE_BPS, swapFeeAccountsConfigured, SwapError } from '../swap.js'
 import {
   createPublicSwapQuote,

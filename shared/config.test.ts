@@ -1,9 +1,9 @@
 // Checks every market entry in config.js, so a mistake in a new market fails here and not in production.
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { LIVE, LOOPS, MARKETS, OTHER_MARKETS, TOKENS, VAULTS, loopMarket, tokensOf } from './config.js'
+import { LIVE, LOOPS, MARKETS, OTHER_MARKETS, TOKENS, VAULTS, loopMarket, tokensOf } from './config.ts'
 
-const unique = (list, what) => assert.equal(new Set(list).size, list.length, `duplicate ${what}`)
+const unique = (list: string[], what: string) => assert.equal(new Set(list).size, list.length, `duplicate ${what}`)
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 
 unique(
@@ -78,7 +78,7 @@ for (const l of LOOPS) {
   )
   assert.match(l.lookupTable, ADDRESS, `loop ${l.id} lookupTable (scripts/create-loop-lut.js)`)
   assert.ok(
-    l.maxLeverage > 1 && l.maxLeverage < 100 / (100 - m.pairs.find((p) => p.collateral === l.collateral).maxLtv),
+    l.maxLeverage > 1 && l.maxLeverage < 100 / (100 - m.pairs.find((p) => p.collateral === l.collateral)!.maxLtv),
     `loop ${l.id}: maxLeverage must be under the market's LTV limit`,
   )
 }

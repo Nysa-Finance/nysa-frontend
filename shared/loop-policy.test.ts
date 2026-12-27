@@ -5,7 +5,7 @@ import {
   loopExposure,
   projectedLtvLimitPct,
   riskViolations,
-} from './loop-policy.js'
+} from './loop-policy.ts'
 
 assert.equal(projectedLtvLimitPct(90, 95), 90)
 assert.equal(projectedLtvLimitPct(60, 80), 60)
@@ -50,6 +50,7 @@ assert.deepEqual(
   }),
   ['leverage-cap', 'projected-ltv-cap', 'slippage-cap', 'price-impact-cap', 'stale-quote', 'stale-oracle'],
 )
+// @ts-expect-error an incomplete input, on purpose
 assert.ok(riskViolations({ leverage: 1.2 }).includes('missing-risk-input'))
 
 assert.equal(

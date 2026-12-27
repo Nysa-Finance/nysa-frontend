@@ -7,7 +7,7 @@ import { screeningStatus } from '../screening.js'
 import { readSentry } from '../sentry.js'
 import { read, POINTS, HISTORY } from '../storage.js'
 import { clientIp, send } from '../http.js'
-import { VAULTS } from '../../shared/config.js'
+import { VAULTS } from '../../shared/config.ts'
 
 const EMPTY_POINTS = 'address,cumulative_points,last_supplied_usd,last_snapshot_ts\n'
 

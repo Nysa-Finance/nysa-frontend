@@ -1,8 +1,8 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { tok, explorer } from '../../shared/config.js'
-import { pct, usd, short } from '../../shared/format.js'
-import { pieSlices, arcPath } from '../../shared/chart.js'
+import { tok, explorer } from '../../shared/config.ts'
+import { pct, usd, short } from '../../shared/format.ts'
+import { pieSlices, arcPath } from '../../shared/chart.ts'
 import TokenIcon from './TokenIcon.vue'
 
 const props = defineProps({ vault: Object, price: Number })

@@ -1,8 +1,8 @@
 <script setup>
 // One open loop: what it is worth, what it earns, how far it is from liquidation, and the button that closes it.
 import { computed } from 'vue'
-import { tok } from '../../shared/config.js'
-import { amt, pct, usdFull, hfText, leverageText, healthLevel } from '../../shared/format.js'
+import { tok } from '../../shared/config.ts'
+import { amt, pct, usdFull, hfText, leverageText, healthLevel } from '../../shared/format.ts'
 import TokenIcon from './TokenIcon.vue'
 import LtvBar from './LtvBar.vue'
 

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import NDialog from './NDialog.vue'
 import { state } from '../store.js'
-import { txUrl } from '../../shared/config.js'
+import { txUrl } from '../../shared/config.ts'
 const props = defineProps({ tx: Object, handoff: Boolean })
 const emit = defineEmits(['dismiss', 'cancel'])
 defineOptions({ inheritAttrs: false })

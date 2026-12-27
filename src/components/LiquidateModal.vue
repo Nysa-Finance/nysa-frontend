@@ -3,9 +3,9 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import NDialog from './NDialog.vue'
 import { state, priceOf, loadLiquidationInfo, previewLiquidation, liquidate, useTx } from '../store.js'
-import { tok } from '../../shared/config.js'
-import { amt, usdFull, num, cleanAmount, short, hfText, hfColor } from '../../shared/format.js'
-import { floorTo } from '../../shared/finance.js'
+import { tok } from '../../shared/config.ts'
+import { amt, usdFull, num, cleanAmount, short, hfText, hfColor } from '../../shared/format.ts'
+import { floorTo } from '../../shared/finance.ts'
 import TxProgress from './TxProgress.vue'
 
 // collateral, debt: the token ids of the loan's largest deposit and largest borrow (from /api/analytics).
