@@ -10,9 +10,9 @@ dist
 # VPS deploy
 data-export
 .env.local
-docs
 data
 
 # Local fork state and UI screenshots
+docs/local-loop-fork-wallet-report.json
 .surfpool
 screenshots-*

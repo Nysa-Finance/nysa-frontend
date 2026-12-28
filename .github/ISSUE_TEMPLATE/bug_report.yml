@@ -1,0 +1,34 @@
+name: Bug report
+description: Something in the app or the backend doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problem? [Report it privately](https://github.com/Nysa-Finance/nysa-frontend/security/advisories/new) instead.
+        Never share a seed phrase or a private key: nobody at Nysa will ask for one.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw. Include the exact error message, if any.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: The page, or the file and command if you run the code yourself
+      placeholder: app.nysa.finance/borrow
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Browser and wallet
+      placeholder: Chrome on Windows, Phantom extension
+  - type: input
+    id: signature
+    attributes:
+      label: Transaction signature
+      description: Optional. Issues are public, and a signature shows your wallet address.

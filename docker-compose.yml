@@ -7,7 +7,7 @@ services:
       SOLANA_RPC: ${SOLANA_RPC:-}
       VITE_SOLANA_RPC: ${VITE_SOLANA_RPC:-} # old name, still accepted
       SOLANA_RPC_FALLBACK: ${SOLANA_RPC_FALLBACK:-} # empty = public mainnet RPC
-      # Swap (README "Swap fees and loop preview"): off until the key and fee accounts are set.
+      # Swap (docs/swaps-and-loops.md): off until the key and fee accounts are set.
       JUPITER_API_KEY: ${JUPITER_API_KEY:-}
       # one SWAP_FEE_ACCOUNT_<TOKEN NAME> per token of every market pair (shared/config.ts swapTokens)
       SWAP_FEE_ACCOUNT_USDC: ${SWAP_FEE_ACCOUNT_USDC:-}
@@ -16,7 +16,7 @@ services:
       NYSA_FEE_BPS: ${NYSA_FEE_BPS:-} # Nysa's swap fee in bps; empty = no fee
       SWAP_WALLETS: ${SWAP_WALLETS:-} # private beta: only these wallets can swap
       LOOP_WALLETS: ${LOOP_WALLETS:-} # loop beta: only these wallets see and open loops while it is off for everyone
-      LOOP_MAX_FUNDING: ${LOOP_MAX_FUNDING:-} # USDY cap per loop during the beta
+      LOOP_MAX_FUNDING: ${LOOP_MAX_FUNDING:-} # cap in dollars on each loop deposit; empty = no cap
       USDY_APY: ${USDY_APY:-} # Ondo's rate, used until a week of USDY prices is recorded
       SUSDAI_APY: ${SUSDAI_APY:-} # USD.AI's rate, used until a week of sUSDai prices is recorded
       OTFY_APY: ${OTFY_APY:-} # oTFY's rate, used until a week of oTFY prices is recorded

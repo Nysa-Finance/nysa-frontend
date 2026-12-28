@@ -3,7 +3,7 @@
 // send those, so they are claims, not facts). One SQLite file in DATA_DIR, so it survives deploys; rows are
 // deleted after 90 days. It holds wallet addresses (a failure can't be reproduced without one), never IPs.
 //
-// Read it on the VPS (README "Transaction errors"):
+// Read it on the VPS (docs/transactions.md):
 //   node server/tx-errors.ts            errors to investigate, grouped
 //   node server/tx-errors.ts all        every group, expected and network ones too
 //   node server/tx-errors.ts <group>    the last failures of a group, with their program logs
