@@ -6,7 +6,7 @@
 # variable R2_BUCKET (an R2 API token with Object Read & Write on that bucket only).
 # The CSV is read over SSH, not from /api/points: Cloudflare's Bot Fight Mode answers datacenter IPs (Actions runners)
 # with 403. VPS_POINTS_SSH_KEY is a key that can only run that read (forced command in the deploy user's authorized_keys,
-# README "Farm Points"); VPS_HOST and VPS_KNOWN_HOSTS are the deploy workflow's.
+# docs/deployment.md); VPS_HOST and VPS_KNOWN_HOSTS are the deploy workflow's.
 name: Farm Points backup
 on:
   schedule:

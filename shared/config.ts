@@ -172,7 +172,7 @@ export const LIVE: LiveMarket[] = [
   },
 ]
 
-// One entry per loop (Kamino Multiply): USDC funds it and buys `collateral`, `debt` is borrowed against it.
+// One entry per loop (Kamino Multiply): the wallet funds it in `collateral`, and `debt` is borrowed against it.
 // Adding a loop: its market in LIVE, or in LOOP_ONLY_MARKETS when Nysa doesn't curate it (the server reads its reserves), the tokens in TOKENS, a frozen lookup table from
 // scripts/create-loop-lut.ts (without it an open is over Solana's transaction size limit), then the mainnet-fork
 // check of open and close. A route through a DEX not in server/program-policy.ts is refused.
