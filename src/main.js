@@ -46,7 +46,8 @@ const router = createRouter({
           ? { name: 'vault', params: { id: VAULTS[0].id } }
           : { name: 'market-detail', params: to.params, query: to.query },
     },
-    { path: '/sentry', name: 'sentry', component: () => import('./pages/Sentry.vue') },
+    // Hidden for now, open by direct link only. To publish: drop noindex, add it to SideNav and to the sitemap in server/main.js.
+    { path: '/sentry', name: 'sentry', component: () => import('./pages/Sentry.vue'), meta: { noindex: true } },
     { path: '/analytics', name: 'analytics', component: () => import('./pages/Analytics.vue') },
     { path: '/liquidations', name: 'liquidations', component: () => import('./pages/Liquidations.vue') },
     { path: '/dashboard', redirect: { name: 'earn' } },
