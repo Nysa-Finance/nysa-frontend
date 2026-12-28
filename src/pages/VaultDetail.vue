@@ -1,9 +1,9 @@
 <script setup>
 import Boost from '../components/Boost.vue'
-import { event } from '../analytics.js'
+import { event } from '../analytics.ts'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { state, loadApyHistory, loadMarketUpdates, vaultApyNote } from '../store.js'
+import { state, loadApyHistory, loadMarketUpdates, vaultApyNote } from '../store.ts'
 import { vaultById, tok, explorer } from '../../shared/config.ts'
 import { usd, pct, short } from '../../shared/format.ts'
 import TokenIcon from '../components/TokenIcon.vue'
@@ -14,7 +14,7 @@ import MarketUpdates from '../components/MarketUpdates.vue'
 import VaultPanel from '../components/VaultPanel.vue'
 import FarmPointsModal from '../components/FarmPointsModal.vue'
 import NotFound from './NotFound.vue'
-import { narrow } from '../narrow.js'
+import { narrow } from '../narrow.ts'
 
 const route = useRoute()
 const router = useRouter()

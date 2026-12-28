@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { state, reserveOf, priceOf, riskOf, bonusText, loadAnalytics, loadLiquidations } from '../store.js'
+import { state, reserveOf, priceOf, riskOf, bonusText, loadAnalytics, loadLiquidations } from '../store.ts'
 import { LIVE, TOKENS, tok, marketById, explorer, txUrl } from '../../shared/config.ts'
 import { pct, amt, usd, short, hfText, hfColor } from '../../shared/format.ts'
 import TokenIcon from '../components/TokenIcon.vue'

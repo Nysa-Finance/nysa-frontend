@@ -8,13 +8,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc",
-    "test:e2e": "node tests/e2e/fork.test.js",
+    "test:e2e": "node tests/e2e/fork.test.ts",
     "format": "prettier --write src shared server scripts",
-    "test": "NYSA_FEE_BPS=10 node --test --test-reporter=dot 'src/**/*.test.js' 'shared/**/*.test.ts' 'server/**/*.test.js' 'scripts/**/*.test.js' vendor/bigint-buffer/test.js",
-    "server": "node --env-file-if-exists=.env server/main.js",
-    "simulate:swap-fees": "node scripts/simulate-swap-fees.js",
-    "setup:loop-fork": "node scripts/setup-loop-fork.js",
-    "verify:loop-fork": "node --env-file-if-exists=.env scripts/verify-loop-fork.js"
+    "test": "NYSA_FEE_BPS=10 node --test --test-reporter=dot '{src,shared,server,scripts}/**/*.test.ts' vendor/bigint-buffer/test.js",
+    "server": "node --env-file-if-exists=.env server/main.ts",
+    "simulate:swap-fees": "node scripts/simulate-swap-fees.ts",
+    "setup:loop-fork": "node scripts/setup-loop-fork.ts",
+    "verify:loop-fork": "node --env-file-if-exists=.env scripts/verify-loop-fork.ts"
   },
   "dependencies": {
     "@fontsource/instrument-serif": "^5.3.0",

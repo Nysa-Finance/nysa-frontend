@@ -24,7 +24,7 @@ services:
       NYSA_LOOP_RISK_APPROVED_AT: ${NYSA_LOOP_RISK_APPROVED_AT:-}
     volumes:
       - data:/data # Farm Points, APY history, market index
-      - sentry:/sentry:ro # Sentry writes status.json here (server/sentry.js)
+      - sentry:/sentry:ro # Sentry writes status.json here (server/sentry.ts)
     restart: unless-stopped
     # Hardening: read-only filesystem (only /data and /tmp writable), no Linux capabilities, no privilege escalation.
     read_only: true

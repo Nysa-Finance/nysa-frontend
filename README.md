@@ -6,16 +6,16 @@ A from-scratch rebuild of https://app.nysa.finance: a Vue 3 + Vite frontend and 
 npm install
 npm run dev     # http://localhost:5173, /api proxied to the deployed backend (API_TARGET to override)
 npm run server  # backend on :3000 (needs SOLANA_RPC in .env)
-npm run typecheck  # types of the folders already in TypeScript (tsconfig.json "include")
+npm run typecheck  # types, except in the files that still start with "@ts-nocheck"
 npm test        # formatter, lending/rewards math and instruction-decoding checks
 npm run test:e2e  # transactions landed on a local mainnet fork (needs surfpool), ~1-2 min
 ```
 
-`npm run test:e2e` (`tests/e2e/fork.test.js`) starts a Surfpool fork of mainnet, funds throwaway wallets and lands every
+`npm run test:e2e` (`tests/e2e/fork.test.ts`) starts a Surfpool fork of mainnet, funds throwaway wallets and lands every
 transaction the backend builds against the real Kamino market and vault: supply, borrow, repay all, withdraw all;
 vault deposit and withdraw all; withdraw of shares staked in the vault farm; the no-SOL message. It checks balances
-and that each transaction keeps our compute limit and priority fee. Run it before merging changes to `server/tx.js`,
-`server/vault.js` or `server/account.js`. It is not in CI: it depends on live mainnet state and the public RPC
+and that each transaction keeps our compute limit and priority fee. Run it before merging changes to `server/tx.ts`,
+`server/vault.ts` or `server/account.ts`. It is not in CI: it depends on live mainnet state and the public RPC
 (`E2E_UPSTREAM_RPC` to use another one). Install Surfpool with `brew install txtx/taps/surfpool`.
 
 ## Architecture
@@ -37,24 +37,24 @@ backend ── Solana RPC: market cache every 60s (~10 calls) + 3 calls per acco
 
 | Module | Role |
 |---|---|
-| `server/main.js` | HTTP server: static `dist/`, sitemap, route dispatch, graceful shutdown, snapshot schedule (hourly, random minute) |
-| `server/http.js` | Shared request helpers: JSON responses, per-IP rate limits, body parsing, sanctions checks |
-| `server/routes/` | API routes by area: `public.js` (market stream, analytics, points, health), `lending.js` (accounts, `/api/tx`), `swap.js`, `loop.js` (release gates, previews, build and relay) |
-| `server/execution-mode.js` | Production vs local Surfpool fork: which wallets and routes may execute |
-| `server/rpc.js` | The single RPC client (429 backoff, call counter for `/api/health`) |
-| `server/market.js` | Market cache: reserves, oracle prices, risk params, rate curves, reward farms (`/api/market`, `/api/events`) |
-| `server/refresh.js` | Market cache timer: every 60s, sooner after our transactions confirm (never postponed, at most every 10s) |
-| `server/account.js` | A wallet's balances, Kamino positions and pending farm rewards |
-| `server/tx.js` | Builds deposit / withdraw / borrow / repay / claim with klend-sdk + farms-sdk, simulates, returns unsigned |
-| `server/relay.js` | Transactions built or relayed here: what `/api/tx/send` relays, which confirmations refresh the market |
-| `server/tx-errors.js` | Error log: every transaction that failed to build, relay or execute, grouped by cause (see "Transaction errors") |
-| `server/updates.js` | Market index: admin changes (Market Updates), liquidations and every obligation (address + owner), from chain history |
-| `server/analytics.js` | Analytics page: open market positions with health factor, and each vault's depositors |
-| `server/sentry.js` | Sentry page: reads the `status.json` Sentry writes and joins it with the vault's allocations; missing or older than 60 s is "unavailable", never healthy |
-| `server/snapshot.js` | Daily Farm Points + APY history snapshot |
-| `server/storage.js` | Files in `DATA_DIR` (atomic writes) |
+| `server/main.ts` | HTTP server: static `dist/`, sitemap, route dispatch, graceful shutdown, snapshot schedule (hourly, random minute) |
+| `server/http.ts` | Shared request helpers: JSON responses, per-IP rate limits, body parsing, sanctions checks |
+| `server/routes/` | API routes by area: `public.ts` (market stream, analytics, points, health), `lending.ts` (accounts, `/api/tx`), `swap.ts`, `loop.ts` (release gates, previews, build and relay) |
+| `server/execution-mode.ts` | Production vs local Surfpool fork: which wallets and routes may execute |
+| `server/rpc.ts` | The single RPC client (429 backoff, call counter for `/api/health`) |
+| `server/market.ts` | Market cache: reserves, oracle prices, risk params, rate curves, reward farms (`/api/market`, `/api/events`) |
+| `server/refresh.ts` | Market cache timer: every 60s, sooner after our transactions confirm (never postponed, at most every 10s) |
+| `server/account.ts` | A wallet's balances, Kamino positions and pending farm rewards |
+| `server/tx.ts` | Builds deposit / withdraw / borrow / repay / claim with klend-sdk + farms-sdk, simulates, returns unsigned |
+| `server/relay.ts` | Transactions built or relayed here: what `/api/tx/send` relays, which confirmations refresh the market |
+| `server/tx-errors.ts` | Error log: every transaction that failed to build, relay or execute, grouped by cause (see "Transaction errors") |
+| `server/updates.ts` | Market index: admin changes (Market Updates), liquidations and every obligation (address + owner), from chain history |
+| `server/analytics.ts` | Analytics page: open market positions with health factor, and each vault's depositors |
+| `server/sentry.ts` | Sentry page: reads the `status.json` Sentry writes and joins it with the vault's allocations; missing or older than 60 s is "unavailable", never healthy |
+| `server/snapshot.ts` | Daily Farm Points + APY history snapshot |
+| `server/storage.ts` | Files in `DATA_DIR` (atomic writes) |
 
-Sanctions screening (`server/screening.js`): every wallet is checked against the US Treasury's OFAC SDN list, which
+Sanctions screening (`server/screening.ts`): every wallet is checked against the US Treasury's OFAC SDN list, which
 names sanctioned crypto addresses (SOL, USDC, ETH, …). The full XML export is downloaded daily and saved in DATA_DIR
 (the CSV export truncates remarks and drops addresses). A sanctioned wallet gets 403 on account data, transaction
 builds and relays, and the frontend disconnects it with a notice. Until a list is loaded, viewing works but no
@@ -85,19 +85,19 @@ transaction is built. Withdrawals use the exact raw token allowance. Wallet fund
 are reported in plain language; transient 502/503/504 responses are retried once, except signed transaction sends.
 
 ### Transaction errors
-`server/tx-errors.js` records every transaction that fails while it is built and simulated, relayed, or on-chain after
+`server/tx-errors.ts` records every transaction that fails while it is built and simulated, relayed, or on-chain after
 landing, with the action, market, amount, wallet, app version, program error and logs. Users don't have to report
 anything. Rows live in `DATA_DIR/tx-errors/errors.db` (SQLite) and are deleted after 90 days; IPs are never stored.
 Each failure is `expected` (no SOL, balance, limits, slippage), `network` (busy RPC, congestion) or `investigate`:
 everything else, and any transaction that passed simulation, landed and failed for a reason other than slippage.
 
 ```bash
-docker compose exec -T app node server/tx-errors.js          # what to investigate, grouped by cause
-docker compose exec -T app node server/tx-errors.js all      # every group
-docker compose exec -T app node server/tx-errors.js <group>  # its last failures, with the program logs
+docker compose exec -T app node server/tx-errors.ts          # what to investigate, grouped by cause
+docker compose exec -T app node server/tx-errors.ts all      # every group
+docker compose exec -T app node server/tx-errors.ts <group>  # its last failures, with the program logs
 ```
 
-Phase `browser` is what only the page sees (`src/report.js`): a wallet that fails to connect, sign or send, a confirmation
+Phase `browser` is what only the page sees (`src/report.ts`): a wallet that fails to connect, sign or send, a confirmation
 that never arrives, a crash in our own code. The page sends the message, page, wallet app and a coarse browser name to
 `POST /api/page-error` (10 a minute per IP, 2,000 rows kept apart from the server's). Refusals by the user are never
 sent. Anyone can call that endpoint, so read those rows as claims.
@@ -117,7 +117,7 @@ token of every market pair (`SWAP_FEE_ACCOUNT_USDC`, `SWAP_FEE_ACCOUNT_USDY`, �
 in browser config. To try it on mainnet before launch, also set `SWAP_WALLETS` to a comma-separated list of addresses:
 only those wallets can quote, build and relay a swap, and only they see the Swap tab and the swap banners (the server
 enforces it; hiding the links is just presentation). Remove `SWAP_WALLETS` to open swap to everyone. Changing these
-values needs only a container restart, not a deploy. A route may only invoke the programs in `server/program-policy.js` (`APPROVED_PROGRAMS`: Jupiter V6, Orca
+values needs only a container restart, not a deploy. A route may only invoke the programs in `server/program-policy.ts` (`APPROVED_PROGRAMS`: Jupiter V6, Orca
 Whirlpool, Compute Budget, Associated Token); add one there only after reviewing it.
 
 `/swap` requests and displays a sanitized USDY/USDC provider route. The server-side execution pipeline admits only a
@@ -199,7 +199,7 @@ repository or commit. Report scope and current on-chain binary are not matched f
 remains unapproved.
 
 ## Wallets on phones
-Mobile browsers have no wallet extensions (`src/wallets.js`):
+Mobile browsers have no wallet extensions (`src/wallets.ts`):
 - **Android (Chrome)**: Solana's Mobile Wallet Adapter (`@solana-mobile/wallet-standard-mobile`, loaded only on Android)
   registers as a Wallet Standard wallet; connecting and signing open the wallet app (Phantom, Solflare, …) to approve, then
   return to the browser. It talks to the app over `ws://localhost`, allowed in the CSP. Its React Native peers are
@@ -209,12 +209,12 @@ Mobile browsers have no wallet extensions (`src/wallets.js`):
   in localStorage, the handoff card (`WalletHandoff.vue`) asks for a tap before each trip (iOS opens apps only on user
   gestures), and `POST /api/tx/send` relays the signed transaction — only for a wallet that just had one built, with its
   valid signature, when no signer is sanctioned and every instruction calls Kamino Lend/Farms, SPL Token, ATA,
-  Compute Budget, System or Lighthouse (wallet guard) (`server/relay.js`, `server/relay.test.js`). Round trip covered by
-  `src/wallets.test.js`.
+  Compute Budget, System or Lighthouse (wallet guard) (`server/relay.ts`, `server/relay.test.ts`). Round trip covered by
+  `src/wallets.test.ts`.
 
 ## WalletConnect
 Wallet apps that support WalletConnect for Solana (Trust Wallet, Exodus, OKX, Bitget, Ledger Live, …) connect from any
-device (`src/walletconnect.js`): Reown's AppKit modal shows the QR code and the list of 160+ wallets (on a phone it opens
+device (`src/walletconnect.ts`): Reown's AppKit modal shows the QR code and the list of 160+ wallets (on a phone it opens
 the chosen app), as on Kamino.
 - Shown only when `WALLETCONNECT_PROJECT_ID` (`shared/config.ts`) is set (Reown project; allowed domain `app.nysa.finance`).
 - The connection is ours (`manualWCControl`): one `@walletconnect/universal-provider`, the same version AppKit uses (both
@@ -223,14 +223,14 @@ the chosen app), as on Kamino.
   when someone picks WalletConnect; telemetry and AppKit analytics off (its `pulse` beacon is blocked by the CSP).
 - Transactions are signed in the wallet app (`solana_signTransaction`) and sent by `POST /api/tx/send` with the build's
   `intentId`, the same relay as the iOS deeplink wallets. A wallet that returns only the signature gets it placed at its
-  signer slot (`withSignature`). The round trip, server checks included, is in `src/store-walletconnect.test.js`.
+  signer slot (`withSignature`). The round trip, server checks included, is in `src/store-walletconnect.test.ts`.
 - MetaMask Mobile doesn't support Solana over WalletConnect yet (MetaMask/metamask-mobile#41432, December 2026): it
   pairs, but without a Solana account. Its browser extension works like the other extensions.
 - CSP (Caddyfile): WalletConnect relay/verify/rpc, `api.web3modal.org` (wallet list, icons as `blob:`), `fonts.reown.com`.
 
 ## Earn vaults
 Lending goes through Nysa-curated Kamino Earn vaults (kVaults), e.g. **RWA Prime** (`VAULTS` in `shared/config.ts`: address,
-URL id and description only). `server/vault.js` reads each vault with the market cache: allocations, holdings, value per
+URL id and description only). `server/vault.ts` reads each vault with the market cache: allocations, holdings, value per
 share, utilization and APY; its **exposure** (the markets it is allocated to and their collateral) comes from the on-chain allocation.
 - APY = supply APY (invested share × each reserve's supply APY, `getVaultActualAPY`) + rewards APY: the vault's
   auto-compounding rewards (`rewardInfo`, paid per second into the vault while the funded balance lasts) over its AUM,
@@ -248,13 +248,13 @@ share, utilization and APY; its **exposure** (the markets it is allocated to and
 - `/borrow/:id` is a market's borrow page (risk parameters, rate model, addresses, due diligence). `?mode=withdraw`
   withdraws collateral, or USDC lent to the market directly before the vaults (Portfolio links there).
 - Shares staked in the vault farm (Kamino's UI stakes deposits there) count everywhere: Portfolio, Farm Points,
-  Analytics (`vaultShares` in `server/account.js`), and `vault-withdraw` unstakes them in the same transaction, or in one
+  Analytics (`vaultShares` in `server/account.ts`), and `vault-withdraw` unstakes them in the same transaction, or in one
   before it (`final: false`) when both don't fit: withdrawing all does not.
 - Old links redirect: `/` and `/lend` → `/earn`, `/market/:id?mode=lend` → the vault, other `/market/:id` → `/borrow/:id`.
 Covered by `npm run test:e2e` (deposit + invest, withdraw all, staked shares).
 
 ## Supply rewards (boosted APY)
-The USDC reserve's Kamino collateral farm pays USDC incentives. `server/market.js` reads the farm with the market and
+The USDC reserve's Kamino collateral farm pays USDC incentives. `server/market.ts` reads the farm with the market and
 returns each token's reward APR (yearly emission value over the staked value; shown as APR because rewards don't compound).
 The Lend table, asset data and Lend panel show supply APY + rewards APR; the market page has a Claim card for the
 wallet's unclaimed rewards (`kind: 'claim'`, one transaction harvesting every pending reward).
@@ -265,7 +265,7 @@ then records its current vanilla and Multiply deposits (including USDY collatera
 vault shares (valued at the vault's share value; depositors found by the market index). Multiply collateral increases
 counted gross supplied deposits under this unchanged formula. Logic: `snapshotPoints` in `shared/points.ts` (tested).
 Only wallets with deposits in the Nysa market(s) and vaults listed in `shared/config.ts` are tracked. Run a snapshot by hand:
-`docker compose exec app node server/snapshot.js`.
+`docker compose exec app node server/snapshot.ts`.
 
 Backup: `.github/workflows/points-backup.yml` copies the points CSV to Cloudflare R2 every 6 hours, read from the VPS over
 SSH (Cloudflare's Bot Fight Mode blocks `/api/points` for the Actions runners): `farm-points/latest.csv`
@@ -293,16 +293,16 @@ to the Earn vaults (allocations, fees, caps, admin, farm… from kVault instruct
 update has a `source` (market or vault address): the vault page shows the vault's and its exposure markets', the borrow page
 the market's. It indexes incrementally into `market-history/index-v4.json`: each refresh fetches only
 transactions newer than the last one seen. Values are formatted at index time; after changing a formatter, delete that file to re-index.
-Decoding is covered by `server/updates.test.js`.
+Decoding is covered by `server/updates.test.ts`.
 
 ## Liquidations
 `/liquidations` lists open loans by health factor, with the collateral price at which each one is liquidated
 (price / health factor: one collateral asset, stablecoin debt), and every liquidation in the market. The same index
 decodes Kamino's `liquidateObligationAndRedeemReserveCollateral(V2)`: debt repaid = token transfers into the repay
 reserve's liquidity vault, collateral seized = transfers out of the withdraw reserve's liquidity vault
-(`/api/liquidations`, decoding covered by `server/updates.test.js`).
+(`/api/liquidations`, decoding covered by `server/updates.test.ts`).
 
-Anyone can liquidate an unhealthy loan from the page (`LiquidateModal.vue`, `kind: 'liquidate'` in `server/tx.js`):
+Anyone can liquidate an unhealthy loan from the page (`LiquidateModal.vue`, `kind: 'liquidate'` in `server/tx.ts`):
 `GET /api/liquidation/:market/:borrower` gives the repayable amount under Kamino's rules (close factor, per-transaction
 cap, full liquidation of small loans); the quote is a simulation of the real transaction (the liquidator's token
 balances after it), and the transaction sent pays out at least 99% of that quote or fails.

@@ -8,7 +8,7 @@ import {
   dismissHandoff,
   reconcileLocalPendingAction,
   resumeLendingSetupRecovery,
-} from '../store.js'
+} from '../store.ts'
 import { txUrl } from '../../shared/config.ts'
 import TxProgress from './TxProgress.vue'
 

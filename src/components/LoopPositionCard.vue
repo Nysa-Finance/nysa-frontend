@@ -8,7 +8,7 @@ import LtvBar from './LtvBar.vue'
 
 const props = defineProps({
   position: { type: Object, required: true },
-  view: { type: Object, required: true }, // loopPositionView (loop-positions.js) plus readiness (Loop.vue positionView)
+  view: { type: Object, required: true }, // loopPositionView (loop-positions.ts) plus readiness (Loop.vue positionView)
   picked: Boolean, // just opened, or linked to from the portfolio
   acting: Boolean, // a transaction is running
 })

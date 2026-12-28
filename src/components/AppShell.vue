@@ -1,10 +1,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { state, disconnect } from '../store.js'
+import { state, disconnect } from '../store.ts'
 import { explorer } from '../../shared/config.ts'
 import { short } from '../../shared/format.ts'
-import { medium, narrow } from '../narrow.js'
+import { medium, narrow } from '../narrow.ts'
 import NDialog from './NDialog.vue'
 import SideNav from './SideNav.vue'
 import ConnectModal from './ConnectModal.vue'

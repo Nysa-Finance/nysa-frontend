@@ -1,9 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { amountToBaseUnits } from '../swap-flow.js'
-import { createLatestRequestGate } from '../swap-quote-request.js'
-import { signAndSendSwap, state, useTx } from '../store.js'
+import { amountToBaseUnits } from '../swap-flow.ts'
+import { createLatestRequestGate } from '../swap-quote-request.ts'
+import { signAndSendSwap, state, useTx } from '../store.ts'
 import { LIVE, TOKENS } from '../../shared/config.ts'
 import TokenIcon from '../components/TokenIcon.vue'
 import TxProgress from '../components/TxProgress.vue'

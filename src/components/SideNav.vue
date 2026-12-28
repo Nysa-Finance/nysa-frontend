@@ -2,7 +2,7 @@
 // The app's sections by group: in the sidebar, where `strip` leaves only the icons, and in the phone drawer.
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { state } from '../store.js'
+import { state } from '../store.ts'
 import { DOCS_URL, LOOP_ENABLED } from '../../shared/config.ts'
 
 defineProps({ strip: Boolean })

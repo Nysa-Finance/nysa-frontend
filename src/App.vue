@@ -1,5 +1,5 @@
 <script setup>
-import { state, start } from './store.js'
+import { state, start } from './store.ts'
 import TosGate from './components/TosGate.vue'
 import AppShell from './components/AppShell.vue'
 start()

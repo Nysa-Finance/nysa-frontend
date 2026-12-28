@@ -1,7 +1,7 @@
 <script setup>
 import Boost from './Boost.vue'
 import { ref, computed, watch } from 'vue'
-import { state, sendVaultAction, useTx, vaultApyNote as apyNote } from '../store.js'
+import { state, sendVaultAction, useTx, vaultApyNote as apyNote } from '../store.ts'
 import { tok } from '../../shared/config.ts'
 import { pct, amt, num, cleanAmount } from '../../shared/format.ts'
 import { floorTo, coversAll } from '../../shared/finance.ts'

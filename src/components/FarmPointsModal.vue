@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted } from 'vue'
 import NDialog from './NDialog.vue'
-import { state, loadPoints, myPoints } from '../store.js'
+import { state, loadPoints, myPoints } from '../store.ts'
 import { explorer } from '../../shared/config.ts'
 import { short, ago } from '../../shared/format.ts'
 

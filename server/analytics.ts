@@ -1,0 +1,102 @@
+// @ts-nocheck
+import { address, fetchEncodedAccounts, getAddressDecoder, isAddress } from '@solana/kit'
+import { LIVE, VAULTS, swapTokens } from '../shared/config.ts'
+import { localForkExecutionEnabled } from './local-fork-execution.ts'
+import { RPC_URL, rpc, isLoopbackRpc } from './rpc.ts'
+import { getLive, getVault, num } from './market.ts'
+import { freshIndex } from './updates.ts'
+import { vaultShares } from './account.ts'
+import { indexedPositionSummary, obligationPair } from './positions.ts'
+import { FEE_BPS, feeAccountEnv } from './swap.ts'
+
+const addrDecoder = getAddressDecoder()
+
+const publicAddress = (value) => (typeof value === 'string' && isAddress(value) ? value : null)
+
+// Fee receivers are public configuration; this metadata performs no chain reads and never returns RPC settings.
+export function getFeeReceiverMetadata({ env = process.env, rpcUrl = RPC_URL } = {}) {
+  const local = localForkExecutionEnabled({ env, rpcUrl })
+  return {
+    network: local ? 'surfpool-local' : isLoopbackRpc(rpcUrl) ? 'unknown' : 'mainnet',
+    feeBps: FEE_BPS,
+    treasuryAuthority: publicAddress(env.SWAP_FEE_TREASURY_AUTHORITY),
+    accounts: swapTokens.map((t) => ({
+      tokenId: t.token_id,
+      mint: t.mint,
+      address: publicAddress(env[feeAccountEnv(t)]),
+    })),
+  }
+}
+
+export async function readPositions({
+  indexReader = freshIndex,
+  markets = LIVE,
+  marketReader = getLive,
+  summarize = indexedPositionSummary,
+} = {}) {
+  const index = await indexReader()
+  const out = []
+  for (const m of markets) {
+    const { market, now } = marketReader(m)
+    const addrs = index.obligations[m.kaminoMarket] ?? []
+    for (const ob of addrs.length ? await market.getMultipleObligationsByAddress(addrs.map(address), now) : []) {
+      if (!ob) continue
+      const summary = summarize(ob)
+      if (!summary) continue
+      const pair = obligationPair(m, ob)
+      out.push({
+        owner: String(ob.state.owner),
+        market: m.id,
+        collateral: pair.collateral, // token ids; `debt` (below) is the debt's USD value
+        debtToken: pair.debt,
+        ...summary,
+      })
+    }
+  }
+  return out.sort((a, b) => (a.hf ?? Infinity) - (b.hf ?? Infinity) || b.deposits - a.deposits)
+}
+
+// Every wallet that ever deposited (from the market index, Kamino's UI included) plus the 20 largest share holders,
+// which catches shares moved to another wallet. Alchemy refuses a getProgramAccounts scan of the Token program.
+async function readHolders(v, index) {
+  const live = getVault(v.id)
+  const largest = (await rpc.getTokenLargestAccounts(live.state.sharesMint).send()).value.filter(
+    (a) => Number(a.amount) > 0 && String(a.address) !== String(live.farm?.state.farmVault),
+  ) // farm's own account: counted per staker
+  const accounts = largest.length
+    ? await fetchEncodedAccounts(
+        rpc,
+        largest.map((a) => a.address),
+      )
+    : []
+  const owners = new Set(index.vaultUsers?.[v.address] ?? [])
+  for (const a of accounts) if (a.exists) owners.add(addrDecoder.decode(a.data.subarray(32, 64)))
+  return [...(await vaultShares(live, [...owners])).entries()]
+    .map(([owner, x]) => ({ owner, ...x }))
+    .filter((h) => h.wallet + h.staked > 0)
+    .sort((a, b) => b.wallet + b.staked - (a.wallet + a.staked))
+}
+
+function cachedFor(ms, read) {
+  let cached = null
+  let cachedAt = 0
+  const get = () => {
+    if (!cached || Date.now() - cachedAt > ms) {
+      cachedAt = Date.now()
+      cached = read().catch((e) => {
+        cached = null
+        throw e
+      })
+    }
+    return cached
+  }
+  get.clear = () => {
+    cached = null
+  }
+  return get
+}
+export const getPositions = cachedFor(60_000, readPositions)
+export const getVaultHolders = cachedFor(60_000, async () => {
+  const index = await freshIndex()
+  return Object.fromEntries(await Promise.all(VAULTS.map(async (v) => [v.id, await readHolders(v, index)])))
+})
