@@ -1,4 +1,3 @@
-// @ts-nocheck
 // The Sentry page: what Sentry (github.com/Nysa-Finance/sentry) last read, joined with what the vault holds now.
 // Sentry rewrites status.json after every cycle (temp file + rename); this server only reads it:
 // {
@@ -16,22 +15,43 @@ import { TOKENS } from '../shared/config.ts'
 const FILE = process.env.SENTRY_STATUS_FILE || '/sentry/status.json'
 const MAX_AGE_SEC = 60 // its loops run every 4 to 8 seconds
 
-const check = (value) => (value === true ? 'alert' : value === false ? 'ok' : 'off')
+type Status = 'ok' | 'alert' | 'off' | 'none'
+type Loop = 'market' | 'price' | 'counterparty' | 'squads'
+type Flag = boolean | null
+// Everything is optional: the file may be older than this code, or half of it unread.
+type StatusFile = {
+  checkedAt?: Partial<Record<Loop, number>>
+  markets?: Record<string, { reservePaused?: Flag; borrowPaused?: Flag; liquidationsPaused?: Flag; paused?: Flag }>
+  squads?: Record<string, { pausePending?: Flag; noMultisig?: Flag }>
+  tokens?: Record<string, { symbol?: string; locked?: Flag; minting?: Flag }>
+  feeds?: Record<
+    string,
+    { symbol?: string; breaker?: Flag; deviates?: Flag; expected?: number | null; current?: number | null }
+  >
+}
+type Allocation = { market: string; marketName?: string | null; collateral: string[] }
+
+const check = (value: unknown): Status => (value === true ? 'alert' : value === false ? 'ok' : 'off')
 // One alert is an alert; healthy only if every check was read and passed.
-const worst = (all) => {
+const worst = (all: Status[]): Status => {
   const statuses = all.filter((s) => s !== 'none')
   return statuses.includes('alert') ? 'alert' : statuses.includes('off') || !statuses.length ? 'off' : 'ok'
 }
-const row = (id, checks) => ({ ...id, checks, status: worst(Object.values(checks)) })
-const table = (rows) => ({ rows, status: worst(rows.map((r) => r.status)) })
-const num = (value) => (Number.isFinite(value) && value > 0 ? value : null)
+const row = <T extends object>(id: T, checks: Record<string, Status>) => ({
+  ...id,
+  checks,
+  status: worst(Object.values(checks)),
+})
+const table = <T extends { status: Status }>(rows: T[]) => ({ rows, status: worst(rows.map((r) => r.status)) })
+const num = (value: unknown) => (Number.isFinite(value) && (value as number) > 0 ? (value as number) : null)
 
-export function sentryView(raw, allocations, nowSec) {
-  const age = (loop) => {
+export function sentryView(raw: StatusFile | null, allocations: Allocation[], nowSec: number) {
+  const age = (loop: Loop) => {
     const at = raw?.checkedAt?.[loop]
-    return Number.isFinite(at) ? Math.max(0, nowSec - at) : Infinity
+    return Number.isFinite(at) ? Math.max(0, nowSec - at!) : Infinity
   }
-  const fresh = (loop, entries) => (age(loop) <= MAX_AGE_SEC ? (entries ?? {}) : {})
+  const fresh = <T>(loop: Loop, entries: Record<string, T> | undefined): Record<string, T> =>
+    age(loop) <= MAX_AGE_SEC ? (entries ?? {}) : {}
   const markets = fresh('market', raw?.markets)
   const squads = fresh('squads', raw?.squads)
   const tokens = fresh('counterparty', raw?.tokens)
@@ -39,7 +59,7 @@ export function sentryView(raw, allocations, nowSec) {
 
   // The rows come from the vault, so a market Sentry doesn't watch yet shows grey instead of missing.
   const held = allocations.flatMap((a) => a.collateral.map((id) => ({ mint: TOKENS[id].mint, name: TOKENS[id].name })))
-  const rowsOf = (entries) => {
+  const rowsOf = (entries: Record<string, { symbol?: string }>) => {
     const extra = Object.entries(entries).map(([mint, e]) => ({ mint, name: e.symbol ?? mint.slice(0, 4) }))
     return [...new Map([...held, ...extra].map((t) => [t.mint, t])).values()]
   }
@@ -81,7 +101,7 @@ export function sentryView(raw, allocations, nowSec) {
       }),
     ),
   }
-  const oldest = Math.max(...['market', 'price', 'counterparty', 'squads'].map(age))
+  const oldest = Math.max(...(['market', 'price', 'counterparty', 'squads'] as const).map(age))
   return {
     ...views,
     live: oldest <= MAX_AGE_SEC, // every loop is reporting
@@ -91,12 +111,12 @@ export function sentryView(raw, allocations, nowSec) {
 }
 
 let warned = false
-export async function readSentry(allocations) {
-  let raw = null
+export async function readSentry(allocations: Allocation[]) {
+  let raw: StatusFile | null = null
   try {
     raw = JSON.parse(await readFile(FILE, 'utf8'))
     warned = false
-  } catch (e) {
+  } catch (e: any) {
     if (!warned) console.warn('[sentry] status unavailable:', e.code ?? e.message)
     warned = true
   }

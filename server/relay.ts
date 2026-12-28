@@ -1,12 +1,13 @@
-// @ts-nocheck
 // Deeplink wallets (Phantom/Solflare on iOS) sign but don't send, so /api/tx/send relays for them. GET /api/tx/:sig,
 // which anyone can call with any signature, refreshes the market cache only for our own transactions.
 import {
   address,
+  type Address,
   getTransactionDecoder,
   getCompiledTransactionMessageDecoder,
   getPublicKeyFromAddress,
   verifySignature,
+  type ReadonlyUint8Array,
 } from '@solana/kit'
 import { isSanctioned } from './screening.ts'
 
@@ -27,34 +28,44 @@ export const RELAY_PROGRAMS = new Set([
   'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95', // Lighthouse
 ])
 
-const built = new Map()
-const relayed = new Map()
-const counted = new Map() // its confirmation was already checked, so it refreshes at most once
+const built = new Map<string, number>()
+const relayed = new Map<string, number>()
+const counted = new Map<string, boolean>() // its confirmation was already checked, so it refreshes at most once
 
-function remember(map, key, value) {
+function remember<V>(map: Map<string, V>, key: string, value: V) {
   map.delete(key)
   map.set(key, value)
-  if (map.size > MAX_ENTRIES) map.delete(map.keys().next().value)
+  if (map.size > MAX_ENTRIES) map.delete(map.keys().next().value!)
 }
 
 let lastBuild = -Infinity
-export function noteBuilt(wallet) {
+export function noteBuilt(wallet: string) {
   lastBuild = Date.now()
   remember(built, wallet, lastBuild)
 }
 
-export const noteRelayed = (signature) => remember(relayed, signature, Date.now())
-const builtAt = (wallet) => {
+export const noteRelayed = (signature: string) => remember(relayed, signature, Date.now())
+const builtAt = (wallet: string) => {
   const at = built.get(wallet)
   return at && Date.now() - at <= WINDOW_MS ? at : null
 }
 
+type IntentStore = {
+  assertAndConsume: (id: string, wallet: string, messageBytes: ReadonlyUint8Array) => { metadata?: { kind?: string } }
+}
+type RelayChecks = {
+  approvedProgramIds?: string[]
+  intentStore?: IntentStore
+  intentId?: string
+  requireIntent?: boolean
+}
+
 // The fee payer is screened by the route too; a co-signer only here.
 export async function relayRefusal(
-  tx,
-  wallet,
-  { approvedProgramIds = [], intentStore, intentId, requireIntent = false } = {},
-) {
+  tx: string,
+  wallet: string,
+  { approvedProgramIds = [], intentStore, intentId, requireIntent = false }: RelayChecks = {},
+): Promise<string | null> {
   if (!builtAt(wallet)) return 'Unknown transaction, please try again'
   let messageBytes, signatures, message
   try {
@@ -64,7 +75,7 @@ export async function relayRefusal(
     return 'Invalid transaction'
   }
   const accounts = message.staticAccounts.map(String)
-  const signature = signatures[wallet]
+  const signature = signatures[wallet as Address]
   if (
     accounts[0] !== wallet ||
     !signature ||
@@ -94,7 +105,7 @@ export async function relayRefusal(
     let intent
     try {
       intent = intentStore.assertAndConsume(intentId, wallet, messageBytes)
-    } catch (error) {
+    } catch (error: any) {
       return error?.message ?? 'Transaction intent is invalid.'
     }
     if (intent?.metadata?.kind !== 'lending-build') return 'Transaction intent is invalid.'
@@ -104,12 +115,15 @@ export async function relayRefusal(
 
 // Only relayed here, or landed after its fee payer had a transaction built here. lookup is called only when some
 // wallet built recently.
-export async function confirmedHere(signature, lookup) {
+export async function confirmedHere(
+  signature: string,
+  lookup: (signature: string) => Promise<{ feePayer: string; blockTime: number | null } | null>,
+) {
   if (counted.has(signature)) return false
   remember(counted, signature, true)
   if (relayed.has(signature)) return true
   if (Date.now() - lastBuild > WINDOW_MS) return false // no build in the window: no transaction can be ours, skip the lookup
-  let tx = null
+  let tx: Awaited<ReturnType<typeof lookup>> = null
   try {
     tx = await lookup(signature)
   } finally {

@@ -1,12 +1,11 @@
-// @ts-nocheck
 // Earn page headline numbers from public APIs: TVL as DefiLlama lists Nysa, depositors as Kamino counts vault holders.
 import { VAULTS } from '../shared/config.ts'
 
 const EVERY_MS = 10 * 60_000
 let at = 0
-let stats = null
+let stats: { tvl: number; depositors: number } | null = null
 
-async function getJson(url) {
+async function getJson(url: string) {
   const res = await fetch(url, { signal: AbortSignal.timeout(10_000) })
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`)
   return res.json()

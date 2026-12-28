@@ -1,7 +1,11 @@
-// @ts-nocheck
 import Decimal from 'decimal.js'
 
 const U64_MAX = 18_446_744_073_709_551_615n
+
+type AccountLimits = {
+  positionsBaseUnits?: Record<string, Record<string, { maxWithdraw?: string }>>
+}
+type RequestedAmount = { amountBaseUnits?: string | null; amount?: number | string; decimals: number }
 
 export async function readFreshWithdrawalAllowance({
   wallet,
@@ -9,7 +13,13 @@ export async function readFreshWithdrawalAllowance({
   getAccount,
   marketId = 'sol-usdy-usdc',
   tokenId = 'svm-usdy',
-} = {}) {
+}: {
+  wallet: string
+  refreshMarket: () => Promise<{ updatedAt: number; slot: number | bigint | string }>
+  getAccount: (wallet: string, fresh: boolean) => Promise<AccountLimits>
+  marketId?: string
+  tokenId?: string
+}) {
   if (
     typeof wallet !== 'string' ||
     !wallet ||
@@ -34,7 +44,7 @@ export async function readFreshWithdrawalAllowance({
   return { maxWithdrawBaseUnits, updatedAt: snapshot.updatedAt, slot: snapshot.slot }
 }
 
-export function requestedWithdrawalBaseUnits({ amountBaseUnits, amount, decimals } = {}) {
+export function requestedWithdrawalBaseUnits({ amountBaseUnits, amount, decimals }: RequestedAmount) {
   if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 18) {
     throw new TypeError('Invalid token decimals.')
   }
@@ -56,7 +66,7 @@ export function requestedWithdrawalBaseUnits({ amountBaseUnits, amount, decimals
   return requested
 }
 
-export function requestedTokenBaseUnits({ amountBaseUnits, amount, decimals } = {}) {
+export function requestedTokenBaseUnits({ amountBaseUnits, amount, decimals }: RequestedAmount) {
   if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 18) throw new TypeError('Invalid token decimals.')
   let requested
   if (amountBaseUnits != null) {
@@ -76,7 +86,7 @@ export function requestedTokenBaseUnits({ amountBaseUnits, amount, decimals } = 
   return requested.toString()
 }
 
-export function assertRawWithdrawalWithinAllowance(requestedBaseUnits, maxWithdrawBaseUnits) {
+export function assertRawWithdrawalWithinAllowance(requestedBaseUnits: string, maxWithdrawBaseUnits: string) {
   if (typeof requestedBaseUnits !== 'string' || !/^\d+$/.test(requestedBaseUnits) || BigInt(requestedBaseUnits) <= 0n) {
     throw new Error('Withdrawal amount must be a positive integer in token base units.')
   }

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -7,6 +6,7 @@ import { join } from 'node:path'
 import { mock } from 'node:test'
 import {
   address,
+  type Blockhash,
   AccountRole,
   generateKeyPairSigner,
   pipe,
@@ -38,7 +38,7 @@ const [user, sanctioned, other] = await Promise.all([
 ])
 const entry = (addr) => `<id><idType>Digital Currency Address - SOL</idType><idNumber>${addr}</idNumber></id>`
 const sdn = [entry(sanctioned.address), ...Array.from({ length: 150 }, (_, i) => entry(`Filler${i}`))].join('\n')
-globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => `<sdnList>${sdn}</sdnList>` })
+globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => `<sdnList>${sdn}</sdnList>` }) as Response
 const { refreshSanctions } = await import('./screening.ts')
 await refreshSanctions()
 const { RELAY_PROGRAMS, noteBuilt, noteRelayed, relayRefusal, confirmedHere } = await import('./relay.ts')
@@ -68,7 +68,7 @@ async function signed(payer, ixs, signWith = [payer]) {
     (m) => setTransactionMessageFeePayer(payer.address, m),
     (m) =>
       setTransactionMessageLifetimeUsingBlockhash(
-        { blockhash: '11111111111111111111111111111111', lastValidBlockHeight: 0n },
+        { blockhash: '11111111111111111111111111111111' as Blockhash, lastValidBlockHeight: 0n },
         m,
       ),
     (m) => appendTransactionMessageInstructions(ixs, m),

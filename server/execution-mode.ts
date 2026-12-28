@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Where transactions may execute: production (mainnet, behind the release gates) or the local Surfpool fork, where only
 // generated wallets and routes through programs cloned into the fork are allowed.
 import { RPC_URL, rpc } from './rpc.ts'
@@ -14,9 +13,9 @@ import {
 export const localForkDappEnabled = localForkExecutionEnabled({ rpcUrl: RPC_URL })
 export const verifyLocalForkRoute = createLocalForkRouteVerifier({ rpc, enabled: localForkDappEnabled })
 export const executionMode = localForkDappEnabled ? 'surfpool-local' : 'production-gated'
-export const isLocalWallet = (wallet) => isLocalForkWallet(wallet, { rpcUrl: RPC_URL })
+export const isLocalWallet = (wallet: unknown) => isLocalForkWallet(wallet, { rpcUrl: RPC_URL })
 
-export async function validateSwapRouteForCurrentNetwork(request, built) {
+export async function validateSwapRouteForCurrentNetwork(request: any, built: any) {
   if (!localForkDappEnabled) return validateProviderSwapInstructions(request, built)
   if (!(await verifyLocalForkRoute(built)))
     throw new SwapRouteError(
@@ -34,7 +33,9 @@ export function localForkProgramEvidenceReady() {
   )
 }
 
-export async function localIntentAuthorized(intent) {
+export async function localIntentAuthorized(
+  intent: { wallet?: string; metadata?: Record<string, any> } | null | undefined,
+) {
   if (!localForkProgramEvidenceReady() || !isLocalWallet(intent?.wallet)) return false
   const metadata = intent?.metadata ?? {}
   const routeProgramIds = metadata.routeProgramIds ?? Object.values(metadata.routeProgramIdsByLabel ?? {}).flat()

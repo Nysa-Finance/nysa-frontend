@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from 'node:assert/strict'
 import { sentryView } from './sentry.ts'
 import { TOKENS } from '../shared/config.ts'
@@ -21,7 +20,7 @@ const healthy = () => ({
     [NOPAL]: { breaker: false, deviates: false, expected: 1.129, current: 1.129 },
   },
 })
-const view = (edit = () => {}, now = NOW) => {
+const view = (edit: (raw: any) => unknown = () => {}, now = NOW) => {
   const raw = healthy()
   edit(raw)
   return sentryView(raw, vault, now)
@@ -38,7 +37,7 @@ assert.ok(statuses(ok).every((s) => s === 'ok'))
 for (const v of [
   sentryView(null, vault, NOW),
   sentryView({}, vault, NOW),
-  sentryView('nonsense', vault, NOW),
+  sentryView('nonsense' as any, vault, NOW),
   view(() => {}, NOW + 3600),
 ]) {
   assert.equal(v.live, false)
@@ -91,7 +90,7 @@ assert.equal(
 )
 
 // No multisig: nothing to watch, so it doesn't hold back "healthy"; a pause already executed still alerts.
-const wallet = (edit = () => {}) =>
+const wallet = (edit: (raw: any) => unknown = () => {}) =>
   view((r) => {
     r.squads.M2 = { pausePending: null, noMultisig: true }
     edit(r)

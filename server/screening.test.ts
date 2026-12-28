@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +10,9 @@ const SOL = '42RLPACwZPx3vYYmxSueqsogfynBDqXK298EDsNoyoHi'
 const filler = Array.from({ length: 150 }, (_, i) => entry('XBT', `1Filler${i}`)).join('\n')
 let next
 globalThis.fetch = async () =>
-  next === 'down' ? Promise.reject(new Error('network down')) : { ok: true, status: 200, text: async () => next }
+  next === 'down'
+    ? Promise.reject(new Error('network down'))
+    : ({ ok: true, status: 200, text: async () => next } as Response)
 
 const { parseSdn, refreshSanctions, isSanctioned, screeningReady, screeningStatus } = await import('./screening.ts')
 

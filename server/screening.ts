@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Enforced server-side so it can't be bypassed in the browser. Kept in DATA_DIR, so a restart doesn't depend on the
 // download. The XML export is used because the CSV truncates the remarks field and drops about half of the addresses.
 import { read, write, SANCTIONS } from './storage.ts'
@@ -8,16 +7,16 @@ const DAY_MS = 24 * 3_600_000
 const RETRY_MS = 3_600_000
 const MIN_ADDRESSES = 100 // a smaller list means a broken download: keep the previous one
 
-let addresses = new Set()
-let updatedAt = null
+let addresses = new Set<string>()
+let updatedAt: number | null = null
 
-export const isSanctioned = (wallet) => addresses.has(wallet)
+export const isSanctioned = (wallet: string) => addresses.has(wallet)
 // false until a list is loaded: callers fail closed for transactions.
 export const screeningReady = () => addresses.size > 0
 export const screeningStatus = () => ({ source: 'OFAC SDN', addresses: addresses.size, updatedAt })
 
-export function parseSdn(xml) {
-  const out = new Set()
+export function parseSdn(xml: string) {
+  const out = new Set<string>()
   for (const m of xml.matchAll(
     /<idType>Digital Currency Address - [A-Z0-9]+<\/idType>\s*<idNumber>([^<]+)<\/idNumber>/g,
   ))
@@ -40,7 +39,7 @@ export async function startScreening() {
   try {
     const saved = JSON.parse((await read(SANCTIONS)) ?? 'null')
     if (saved?.addresses?.length >= MIN_ADDRESSES) (({ updatedAt } = saved), (addresses = new Set(saved.addresses)))
-  } catch (e) {
+  } catch (e: any) {
     console.error('[screening] saved list unreadable', e.message)
   }
   const tick = () =>

@@ -1,7 +1,7 @@
-// @ts-nocheck
 import assert from 'node:assert/strict'
 import {
   address,
+  type Blockhash,
   AccountRole,
   appendTransactionMessageInstructions,
   compileTransaction,
@@ -24,7 +24,7 @@ const message = pipe(
   (tx) => setTransactionMessageFeePayer(signer.address, tx),
   (tx) =>
     setTransactionMessageLifetimeUsingBlockhash(
-      { blockhash: address('11111111111111111111111111111111'), lastValidBlockHeight: 1n },
+      { blockhash: '11111111111111111111111111111111' as Blockhash, lastValidBlockHeight: 1n },
       tx,
     ),
   (tx) =>
@@ -81,7 +81,7 @@ await assert.rejects(
     send: async () => {
       throw new SolanaError(SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE, {
         logs: ['Program log: Error: SlippageToleranceExceeded'],
-      })
+      } as any)
     },
   }),
   (error) => error instanceof DefiniteSendRefusal && /simulation.*SlippageToleranceExceeded/.test(error.message),

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc",
+    "typecheck": "tsc && tsc -p tsconfig.test.json",
     "test:e2e": "node tests/e2e/fork.test.ts",
     "format": "prettier --write src shared server scripts",
     "test": "NYSA_FEE_BPS=10 node --test --test-reporter=dot '{src,shared,server,scripts}/**/*.test.ts' vendor/bigint-buffer/test.js",

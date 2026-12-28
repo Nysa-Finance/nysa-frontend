@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from 'node:assert/strict'
 import { mock } from 'node:test'
 import { createLatestReadPublisher, createRefresher } from './refresh.ts'
@@ -8,7 +7,7 @@ const EVERY = 60_000,
   SOON = 2_000,
   GAP = 10_000
 const flush = () => new Promise((r) => setImmediate(r))
-async function advance(ms, each = () => {}) {
+async function advance(ms, each: (t: number) => unknown = () => {}) {
   for (let t = 0; t < ms; t += 100) {
     each(t)
     mock.timers.tick(100)
