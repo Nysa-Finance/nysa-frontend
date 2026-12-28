@@ -95,25 +95,27 @@ const FEED_CHECKS = [
   ['expected', 'Expected vs current', 'The price feed deviates from the expected price of the underlying token.'],
 ]
 
-// Read-only phase: Sentry holds no key and moves nothing. Rewrite the intro and these answers when it can exit a market.
 const FAQ = [
   [
     'Are decisions made by AI?',
     [
-      'No. Sentry is a deterministic agent. It reads Boolean values and evaluates them against predefined thresholds to determine whether to raise an alert.',
+      'No. Sentry is a deterministic agent. It reads Boolean values and evaluates them against predefined thresholds to determine whether an allocation should be withdrawn.',
     ],
   ],
   [
     "What happens if Sentry's private key is compromised?",
     [
-      'Sentry is currently read-only and holds no private key, so it cannot move funds or change allocations.',
-      'New markets can only be added to the vault by a 3/4 multisig, behind a 7-day timelock.',
+      'Sentry acts as an Allocation Admin. It can manage allocations only for markets previously approved by a 3/4 multisig and protected by a 7-day timelocked wallet.',
+      "It cannot create new allocations. This means that even if Sentry's private key were exposed, it would still be impossible to create new allocations into suspicious markets.",
     ],
   ],
   [
     'What happens if Sentry triggers a false positive?',
     [
-      'Nothing happens to your deposit: an alert does not move funds. The Nysa team reviews it, and the check returns to healthy once the condition clears.',
+      "Nothing particularly serious. RWA Prime's allocation simply remains in Reserve for a few hours without accruing any yield.",
+      'Following a human review, the allocation can be reactivated if the alert is confirmed to be a false positive.',
+      'We call this approach "Exit First, Ask Later."',
+      'It reflects one of our fundamental principles: zero tolerance for bad exposure. Instantly withdrawable liquidity comes first.',
     ],
   ],
 ]
@@ -123,9 +125,8 @@ const FAQ = [
   <div class="n-page-head">
     <h1 class="n-h1">Sentry</h1>
     <p class="n-sub intro">
-      Sentry is the agent monitoring Nysa-curated markets for liquidity stress, bad debt and other threats. It is
-      currently read-only: it raises alerts for the Nysa team and never moves funds. This dashboard displays the
-      security checks performed by Sentry in real time.
+      Sentry is the deterministic agent designed to detect and mitigate Bad Debt exposure across Nysa-Curated Lending
+      Vaults. This dashboard provides all users with real-time visibility into the security checks performed by Sentry.
     </p>
   </div>
 
