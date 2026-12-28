@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { chainError, chainFailure, chainKind, isTransient } from './errors.ts'
+import { chainError, chainErrorOf, chainFailure, chainKind, isTransient } from './errors.ts'
 import { DIR } from './storage.ts'
 
 type Kind = 'investigate' | 'expected' | 'network'
@@ -136,7 +136,7 @@ const browserOf = (userAgent: string) => {
 function chainDetails(error: any): Chain | null {
   for (let e = error, depth = 0; e && depth < 4; e = e.cause, depth++) {
     const logs = e.context?.logs ?? e.logs
-    const err = e.context?.err ?? e.err
+    const err = chainErrorOf(e)
     if (Array.isArray(logs) || err) return { logs: Array.isArray(logs) ? logs : [], err: err ?? null }
   }
   return null
