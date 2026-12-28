@@ -23,10 +23,7 @@ const utilization = computed(() => {
 <template>
   <div class="n-page-head">
     <h1 class="n-h1">Earn</h1>
-    <p class="n-sub">
-      Deposit your assets into a Nysa-Curated Vault to benefit from Governance-Backed Curation, Open-Source Risk
-      Management, and deep, instantly withdrawable liquidity buffers.
-    </p>
+    <p class="n-sub">Select a Nysa-curated Vault to earn yield on your assets according to your risk profile.</p>
   </div>
   <div class="n-stats ea-stats">
     <div class="n-stat">
