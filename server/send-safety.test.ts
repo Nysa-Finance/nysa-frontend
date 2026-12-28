@@ -14,8 +14,13 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from '@solana/kit'
-import { SolanaError, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE } from '@solana/kit'
+import {
+  getSolanaErrorFromJsonRpcError,
+  SolanaError,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+} from '@solana/kit'
 import { relaySignedTransaction, DefiniteSendRefusal, SendOutcomeUnknownError } from './send-safety.ts'
+import { createTxErrorLog } from './tx-errors.ts'
 import { persistSignedSwapBeforeRelay } from '../src/swap-recovery.ts'
 
 const signer = await generateKeyPairSigner()
@@ -87,6 +92,38 @@ await assert.rejects(
   (error) => error instanceof DefiniteSendRefusal && /simulation.*SlippageToleranceExceeded/.test(error.message),
   'a failed preflight simulation is a definite refusal: the RPC never forwarded the transaction',
 )
+
+// The shape @solana/kit gives a refused send: the reason is not next to the logs but in `cause`, as a numeric code.
+const refusedSend = (err: unknown) =>
+  getSolanaErrorFromJsonRpcError({
+    code: -32002,
+    message: 'Transaction simulation failed',
+    data: { err, logs: [], accounts: null, returnData: null, unitsConsumed: 0 },
+  })
+for (const [err, reason, kind] of [
+  ['BlockhashNotFound', /nothing was sent: The transaction expired/, 'network'],
+  ['AccountNotFound', /nothing was sent: This wallet needs a little SOL/, 'expected'],
+  [{ InsufficientFundsForRent: { account_index: 0 } }, /nothing was sent: This wallet needs a little SOL/, 'expected'],
+  [{ InstructionError: [2, { Custom: 1 }] }, /nothing was sent: Your wallet doesn't hold enough/, 'expected'],
+  ['SanitizeFailure', /nothing was sent\.$/, 'investigate'],
+] as const) {
+  const log = createTxErrorLog({ path: ':memory:' })
+  await assert.rejects(
+    log.watch({ phase: 'send', wallet: String(signer.address) }, () =>
+      relaySignedTransaction({
+        tx,
+        wallet: String(signer.address),
+        refuse: async () => null,
+        send: async () => {
+          throw refusedSend(err)
+        },
+      }),
+    ),
+    (error) => error instanceof DefiniteSendRefusal && reason.test(error.message),
+    `a send refused for ${JSON.stringify(err)} says why`,
+  )
+  assert.equal(log.groups({ all: true })[0].kind, kind, `${JSON.stringify(err)} is logged as ${kind}`)
+}
 
 for (const stage of ['withdraw', 'supply']) {
   const persisted = []

@@ -7,7 +7,7 @@ import {
   isSolanaError,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
 } from '@solana/kit'
-import { chainError } from './errors.ts'
+import { chainError, chainErrorOf } from './errors.ts'
 
 const base58 = getBase58Decoder()
 
@@ -84,7 +84,7 @@ export async function relaySignedTransaction({
     // The RPC simulates before forwarding; a failed simulation means the transaction was never sent.
     if (isSolanaError(error, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE)) {
       const hint =
-        chainError(error.context?.logs, (error.context as { err?: unknown })?.err) ??
+        chainError(error.context?.logs, chainErrorOf(error)) ??
         (error.context?.logs ?? []).find((line) => /error|failed/i.test(line))?.replace(/^Program log: /, '')
       throw new DefiniteSendRefusal(
         `The network refused the transaction in simulation, so nothing was sent${hint ? `: ${hint}` : '.'}`,
