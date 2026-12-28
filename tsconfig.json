@@ -1,16 +1,16 @@
 {
   // Node and Vite run the .ts files as they are, dropping the types: this only checks them (npm run typecheck).
-  // Moving to TypeScript folder by folder: add each one to "include" once it is renamed.
+  // Files that start with "@ts-nocheck" still lack their types: remove the line to check one, and never add it to a new file.
   "compilerOptions": {
     "target": "esnext",
     "module": "preserve",
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["node"],
+    "types": ["node", "vite/client"],
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["shared"]
+  "include": ["shared", "server", "src", "scripts", "tests", "vite.config.ts"]
 }

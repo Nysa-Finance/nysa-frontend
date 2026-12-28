@@ -1,8 +1,8 @@
 <script setup>
 import { ref } from 'vue'
 import NDialog from './NDialog.vue'
-import { state, connectWallet, deeplinkWallets, connectDeeplink } from '../store.js'
-import { MWA_NAME as MWA } from '../wallets.js'
+import { state, connectWallet, deeplinkWallets, connectDeeplink } from '../store.ts'
+import { MWA_NAME as MWA } from '../wallets.ts'
 
 const emit = defineEmits(['close'])
 

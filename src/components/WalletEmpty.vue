@@ -1,7 +1,7 @@
 <script setup>
 // What a list of the visitor's own things says when it has no rows. "None" (the slot) is only claimed once a connected
 // wallet has been read: before that it asks for the wallet, or says it is still reading.
-import { state } from '../store.js'
+import { state } from '../store.ts'
 defineProps({ what: String, unread: Boolean }) // unread: part of this list could not be read
 </script>
 

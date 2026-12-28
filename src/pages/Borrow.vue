@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { state, reserveOf } from '../store.js'
+import { state, reserveOf } from '../store.ts'
 import { LIVE, tok } from '../../shared/config.ts'
 import { usd, pct } from '../../shared/format.ts'
 import TokenIcon from '../components/TokenIcon.vue'

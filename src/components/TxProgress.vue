@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import NDialog from './NDialog.vue'
-import { state } from '../store.js'
+import { state } from '../store.ts'
 import { txUrl } from '../../shared/config.ts'
 const props = defineProps({ tx: Object, handoff: Boolean })
 const emit = defineEmits(['dismiss', 'cancel'])

@@ -4,7 +4,7 @@
 // Adding a market: one entry in LIVE, plus a TOKENS entry (and its icon in public/tokens/) for each new token.
 // `reserves` is the market's own Kamino reserve of each token: two markets lending USDC each have their own.
 // Swaps need a fee token account per token, SWAP_FEE_ACCOUNT_<NAME>, in .env and docker-compose.yml (swap stays off
-// until every swap token has one); a route through a DEX not in server/program-policy.js is refused.
+// until every swap token has one); a route through a DEX not in server/program-policy.ts is refused.
 
 export type Token = {
   token_id: string
@@ -174,8 +174,8 @@ export const LIVE: LiveMarket[] = [
 
 // One entry per loop (Kamino Multiply): USDC funds it and buys `collateral`, `debt` is borrowed against it.
 // Adding a loop: its market in LIVE, or in LOOP_ONLY_MARKETS when Nysa doesn't curate it (the server reads its reserves), the tokens in TOKENS, a frozen lookup table from
-// scripts/create-loop-lut.js (without it an open is over Solana's transaction size limit), then the mainnet-fork
-// check of open and close. A route through a DEX not in server/program-policy.js is refused.
+// scripts/create-loop-lut.ts (without it an open is over Solana's transaction size limit), then the mainnet-fork
+// check of open and close. A route through a DEX not in server/program-policy.ts is refused.
 // ponytail: one loop per market, the API names a loop by its market; key it by loop id when a market needs two.
 export const LOOPS: Loop[] = [
   {
@@ -185,7 +185,7 @@ export const LOOPS: Loop[] = [
     debt: 'svm-usdc',
     maxLeverage: 9, // Kamino lends up to 90% LTV on USDY (10x); 9x leaves room for swap costs
     lookupTable: 'BUu4Txt3UbRAEF5rFu3x1VMTUHuJr4ChAoGpWMwcwVVx',
-    priceYield: true, // earns through its price rising, not Kamino's supply APR (server/routes/loop.js)
+    priceYield: true, // earns through its price rising, not Kamino's supply APR (server/routes/loop.ts)
     fullName: 'Ondo US Dollar Yield',
     blurb: "USDY is Ondo's tokenized note backed by short-term US Treasuries: its price rises as it earns.",
   },
@@ -210,7 +210,7 @@ export const LOOPS: Loop[] = [
     lookupTable: 'G8Y5htkw6mo79suEmJwsHYdmg5LLbDXK8goCs6WdWUcS',
     priceYield: true,
     // Only LOOP_WALLETS see and open it, even once loops are released to everyone, and it needs no Nysa vault
-    // allocation in its market (server/strategy.js).
+    // allocation in its market (server/strategy.ts).
     betaOnly: true,
     fullName: 'Obligate yield token',
     blurb: 'oTFY is a yield-bearing token issued by Obligate: its price rises as it earns.',
@@ -264,7 +264,7 @@ export const OTHER_MARKETS: Pick<Market, 'kaminoMarket' | 'name' | 'collateral'>
   },
 ]
 
-// Name, token, allocations and exposure are read on-chain (server/vault.js).
+// Name, token, allocations and exposure are read on-chain (server/vault.ts).
 export const VAULTS: Vault[] = [
   {
     id: 'rwa-prime',

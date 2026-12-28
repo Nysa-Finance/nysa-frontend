@@ -2,7 +2,7 @@
 import Boost from '../components/Boost.vue'
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { state, vaultApyNote } from '../store.js'
+import { state, vaultApyNote } from '../store.ts'
 import { VAULTS, tok } from '../../shared/config.ts'
 import { usd, pct } from '../../shared/format.ts'
 import TokenIcon from '../components/TokenIcon.vue'

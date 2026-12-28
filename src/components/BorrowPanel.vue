@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { state, rowOf, priceOf, riskOf, sendKaminoAction, useTx } from '../store.js'
+import { state, rowOf, priceOf, riskOf, sendKaminoAction, useTx } from '../store.ts'
 import { pct, amt, usdFull, num, cleanAmount } from '../../shared/format.ts'
 import { borrowCapacity, weightedLtv, floorTo, ceilTo, repayPlan, underLimit } from '../../shared/finance.ts'
 import TxProgress from './TxProgress.vue'
@@ -59,7 +59,7 @@ const collateral = computed(() =>
 )
 const collUsd = computed(() => collateral.value.reduce((s, c) => s + c.usd, 0))
 const maxLtv = computed(() => weightedLtv(collateral.value))
-// Kamino's own limit (server/account.js), or our estimate when collateral is added in the same step, kept LIMIT_MARGIN
+// Kamino's own limit (server/account.ts), or our estimate when collateral is added in the same step, kept LIMIT_MARGIN
 // under it: the program re-checks at the transaction's block.
 const capacity = computed(() => {
   const kamino = loanRow.value?.maxBorrow

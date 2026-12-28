@@ -1,4 +1,4 @@
-// Checks every market entry in config.js, so a mistake in a new market fails here and not in production.
+// Checks every market entry in config.ts, so a mistake in a new market fails here and not in production.
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { LIVE, LOOPS, MARKETS, OTHER_MARKETS, TOKENS, VAULTS, loopMarket, tokensOf } from './config.ts'
@@ -76,7 +76,7 @@ for (const l of LOOPS) {
       m.pairs.some((p) => p.collateral === l.collateral && p.liability === l.debt),
     `loop ${l.id}: ${m.id} has no ${l.collateral}/${l.debt} pair`,
   )
-  assert.match(l.lookupTable, ADDRESS, `loop ${l.id} lookupTable (scripts/create-loop-lut.js)`)
+  assert.match(l.lookupTable, ADDRESS, `loop ${l.id} lookupTable (scripts/create-loop-lut.ts)`)
   assert.ok(
     l.maxLeverage > 1 && l.maxLeverage < 100 / (100 - m.pairs.find((p) => p.collateral === l.collateral)!.maxLtv),
     `loop ${l.id}: maxLeverage must be under the market's LTV limit`,

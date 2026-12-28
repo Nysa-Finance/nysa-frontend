@@ -1,7 +1,7 @@
 <script setup>
-// Sentry's security checks on what RWA Prime is exposed to (server/sentry.js decides every status).
+// Sentry's security checks on what RWA Prime is exposed to (server/sentry.ts decides every status).
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { loadSentry } from '../store.js'
+import { loadSentry } from '../store.ts'
 import { TOKENS, VAULTS, tok } from '../../shared/config.ts'
 import TokenIcon from '../components/TokenIcon.vue'
 import Section from '../components/Section.vue'

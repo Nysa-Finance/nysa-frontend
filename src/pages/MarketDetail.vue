@@ -1,10 +1,10 @@
 <script setup>
 import Boost from '../components/Boost.vue'
 // Lending goes through the Earn vaults: ?mode=withdraw is for collateral, or USDC lent here directly before Earn.
-import { event } from '../analytics.js'
+import { event } from '../analytics.ts'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { state, reserveOf, riskOf, irmOf, rewardAprOf, boostNote, loadMarketUpdates, bonusText } from '../store.js'
+import { state, reserveOf, riskOf, irmOf, rewardAprOf, boostNote, loadMarketUpdates, bonusText } from '../store.ts'
 import { marketById, tok, tokensOf, explorer } from '../../shared/config.ts'
 import { usd, pct, compact, short } from '../../shared/format.ts'
 import TokenIcon from '../components/TokenIcon.vue'
@@ -15,7 +15,7 @@ import FarmPointsModal from '../components/FarmPointsModal.vue'
 import NotFound from './NotFound.vue'
 import Section from '../components/Section.vue'
 import MarketUpdates from '../components/MarketUpdates.vue'
-import { narrow } from '../narrow.js'
+import { narrow } from '../narrow.ts'
 
 const route = useRoute()
 const router = useRouter()

@@ -2,7 +2,7 @@
 // The quote is the backend's simulation of the real transaction: exactly what the program would pay out.
 import { ref, computed, watch, onMounted } from 'vue'
 import NDialog from './NDialog.vue'
-import { state, priceOf, loadLiquidationInfo, previewLiquidation, liquidate, useTx } from '../store.js'
+import { state, priceOf, loadLiquidationInfo, previewLiquidation, liquidate, useTx } from '../store.ts'
 import { tok } from '../../shared/config.ts'
 import { amt, usdFull, num, cleanAmount, short, hfText, hfColor } from '../../shared/format.ts'
 import { floorTo } from '../../shared/finance.ts'

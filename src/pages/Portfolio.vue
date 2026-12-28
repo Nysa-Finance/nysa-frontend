@@ -1,8 +1,8 @@
 <script setup>
-import { event } from '../analytics.js'
+import { event } from '../analytics.ts'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { state, rowOf, priceOf, loadPoints, myPoints, riskOf, claimRewards, useTx } from '../store.js'
+import { state, rowOf, priceOf, loadPoints, myPoints, riskOf, claimRewards, useTx } from '../store.ts'
 import { LIVE, LOOPS, LOOP_ENABLED, VAULTS, loopByMarket, loopMarket, tok, tokensOf } from '../../shared/config.ts'
 import {
   usd,
@@ -25,7 +25,7 @@ import {
   netApyOnEquity,
   portfolioHealthFactor,
   reservesWithYield,
-} from '../loop-positions.js'
+} from '../loop-positions.ts'
 
 const router = useRouter()
 const view = ref('deposits')

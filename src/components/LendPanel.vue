@@ -1,7 +1,7 @@
 <script setup>
 import Boost from './Boost.vue'
 import { ref, computed, watch } from 'vue'
-import { state, rowOf, priceOf, rewardAprOf, sendKaminoAction, useTx } from '../store.js'
+import { state, rowOf, priceOf, rewardAprOf, sendKaminoAction, useTx } from '../store.ts'
 import { pct, amt, usdFull, num, cleanAmount } from '../../shared/format.ts'
 import { floorTo, coversAll, underLimit } from '../../shared/finance.ts'
 import TxProgress from './TxProgress.vue'
