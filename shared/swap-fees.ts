@@ -1,11 +1,11 @@
 const BASIS_POINTS_DENOMINATOR = 10_000n
 const DECIMAL_AMOUNT = /^(\d+)(?:\.(\d+))?$/
 
-function validDecimals(decimals) {
+function validDecimals(decimals: number) {
   if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) throw new RangeError('Invalid token decimals')
 }
 
-export function calculateSwapFeeBaseUnits(amountBaseUnits, feeBps = 10) {
+export function calculateSwapFeeBaseUnits(amountBaseUnits: string | bigint, feeBps = 10) {
   if (typeof amountBaseUnits !== 'string' && typeof amountBaseUnits !== 'bigint')
     throw new TypeError('Invalid base-unit amount')
   const raw = String(amountBaseUnits)
@@ -15,7 +15,7 @@ export function calculateSwapFeeBaseUnits(amountBaseUnits, feeBps = 10) {
   return (BigInt(raw) * BigInt(feeBps)) / BASIS_POINTS_DENOMINATOR
 }
 
-export function parseBaseUnits(amount, decimals) {
+export function parseBaseUnits(amount: string, decimals: number) {
   validDecimals(decimals)
   if (typeof amount !== 'string') throw new TypeError('Invalid amount')
   const match = amount.match(DECIMAL_AMOUNT)
@@ -25,7 +25,7 @@ export function parseBaseUnits(amount, decimals) {
   return whole + fraction
 }
 
-export function formatBaseUnits(amountBaseUnits, decimals) {
+export function formatBaseUnits(amountBaseUnits: bigint, decimals: number) {
   validDecimals(decimals)
   if (typeof amountBaseUnits !== 'bigint' || amountBaseUnits < 0n) throw new TypeError('Invalid base-unit amount')
   const scale = 10n ** BigInt(decimals)

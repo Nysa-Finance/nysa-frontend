@@ -1,0 +1,16 @@
+{
+  // Node and Vite run the .ts files as they are, dropping the types: this only checks them (npm run typecheck).
+  // Moving to TypeScript folder by folder: add each one to "include" once it is renamed.
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "preserve",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["shared"]
+}

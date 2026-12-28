@@ -15,6 +15,7 @@ jobs:
           node-version: 26 # same as the Docker image
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
       - run: npm run build
       - run: npm audit --audit-level=high

@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { state, reserveOf } from '../store.js'
-import { LIVE, tok } from '../../shared/config.js'
-import { usd, pct } from '../../shared/format.js'
+import { LIVE, tok } from '../../shared/config.ts'
+import { usd, pct } from '../../shared/format.ts'
 import TokenIcon from '../components/TokenIcon.vue'
 
 const router = useRouter()

@@ -17,9 +17,10 @@ import {
   rewardApr,
   liquidationBonusRange,
   underLimit,
-} from './finance.js'
+  type RatePoint,
+} from './finance.ts'
 
-const pts = [
+const pts: RatePoint[] = [
   [0, 0],
   [90, 3.07],
   [100, 11.3],
@@ -53,22 +54,22 @@ assert.equal(coversAll(0.78, 0.7831105, 6), false)
 assert.equal(coversAll(1, 0, 6), false)
 
 // Realized APY: a share worth 1.05 after 365 days → 5%.
-assert.ok(Math.abs(realizedApy(1, 1.05, 365) - 5) < 1e-9)
+assert.ok(Math.abs(realizedApy(1, 1.05, 365)! - 5) < 1e-9)
 assert.equal(realizedApy(1, 1.05, 0), null)
 // 40 days of history growing 0.01%/day: the 30D and 7D windows are full.
 const hist = Array.from({ length: 41 }, (_, i) => ({ ts: i * DAY, rate: 1.0001 ** i }))
-const w30 = windowApy(hist, 30),
-  w7 = windowApy(hist, 7)
+const w30 = windowApy(hist, 30)!,
+  w7 = windowApy(hist, 7)!
 assert.ok(w30.full && w7.full && Math.abs(w30.spanDays - 30) < 1e-9)
-assert.ok(Math.abs(w30.apy - (1.0001 ** 30 - 1) * (365 / 30) * 100) < 1e-6)
+assert.ok(Math.abs(w30.apy! - (1.0001 ** 30 - 1) * (365 / 30) * 100) < 1e-6)
 // A rewards-boosted day (+9.53%) annualizes to ~3,480%, not 10^15 %.
-assert.ok(Math.abs(realizedApy(1, 1.0953, 1) - 3478.45) < 1e-6)
+assert.ok(Math.abs(realizedApy(1, 1.0953, 1)! - 3478.45) < 1e-6)
 // 19-day-old reserve: "30D" falls back to since-launch and says so.
 const young = [
   { ts: 0, rate: 1 },
   { ts: 19 * DAY, rate: 1.001 },
 ]
-assert.deepEqual([windowApy(young, 30).full, windowApy(young, 30).spanDays], [false, 19])
+assert.deepEqual([windowApy(young, 30)!.full, windowApy(young, 30)!.spanDays], [false, 19])
 assert.equal(windowApy([{ ts: 0, rate: 1 }], 7), null)
 // Daily series keeps the last point per day.
 const series = dailyApySeries([
@@ -105,7 +106,7 @@ assert.equal(underLimit(1000, 6), 999)
 assert.equal(underLimit(0, 6), 0)
 
 // USDY's own yield from recorded prices: 1.00 → 1.003 in 30 days ≈ 3.65%; under a week of prices, none.
-assert.ok(Math.abs(priceApy([{ ts: 0, price: 1 }, { ts: 15 * DAY }, { ts: 30 * DAY, price: 1.003 }]) - 3.65) < 0.01)
+assert.ok(Math.abs(priceApy([{ ts: 0, price: 1 }, { ts: 15 * DAY }, { ts: 30 * DAY, price: 1.003 }])! - 3.65) < 0.01)
 assert.equal(
   priceApy([
     { ts: 0, price: 1 },

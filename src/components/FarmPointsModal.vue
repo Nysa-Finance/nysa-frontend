@@ -2,8 +2,8 @@
 import { computed, onMounted } from 'vue'
 import NDialog from './NDialog.vue'
 import { state, loadPoints, myPoints } from '../store.js'
-import { explorer } from '../../shared/config.js'
-import { short, ago } from '../../shared/format.js'
+import { explorer } from '../../shared/config.ts'
+import { short, ago } from '../../shared/format.ts'
 
 const emit = defineEmits(['close'])
 const board = computed(() => state.points.board)

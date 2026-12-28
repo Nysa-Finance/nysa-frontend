@@ -1,8 +1,8 @@
 <script setup>
 // "How this loop earns": the yield and borrow cost at the chosen leverage, the liquidation risk, and the fees.
-import { TOKENS } from '../../shared/config.js'
-import { pct, usdFull, hfText, healthLevel } from '../../shared/format.js'
-import { formatBaseUnits } from '../../shared/swap-fees.js'
+import { TOKENS } from '../../shared/config.ts'
+import { pct, usdFull, hfText, healthLevel } from '../../shared/format.ts'
+import { formatBaseUnits } from '../../shared/swap-fees.ts'
 import LtvBar from './LtvBar.vue'
 
 const props = defineProps({

@@ -18,10 +18,10 @@ import {
   resumeConfirmedSetupContinuation,
   startVisibleReconciliationLoop,
 } from './pending-reconciliation.js'
-import { TOKENS, tok, tokensOf, vaultById, WALLETCONNECT_PROJECT_ID } from '../shared/config.js'
-import { parsePoints } from '../shared/points.js'
-import { pct } from '../shared/format.js'
-import { liquidationBonusRange } from '../shared/finance.js'
+import { TOKENS, tok, tokensOf, vaultById, WALLETCONNECT_PROJECT_ID } from '../shared/config.ts'
+import { parsePoints } from '../shared/points.ts'
+import { pct } from '../shared/format.ts'
+import { liquidationBonusRange } from '../shared/finance.ts'
 import { loopPositionFullyClosed } from './loop-positions.js'
 import { event, skipNextPageview } from './analytics.js'
 import { reportError } from './report.js'

@@ -5,17 +5,69 @@
 // `reserves` is the market's own Kamino reserve of each token: two markets lending USDC each have their own.
 // Swaps need a fee token account per token, SWAP_FEE_ACCOUNT_<NAME>, in .env and docker-compose.yml (swap stays off
 // until every swap token has one); a route through a DEX not in server/program-policy.js is refused.
+
+export type Token = {
+  token_id: string
+  name: string
+  icon: string
+  decimals: number
+  price: number
+  mint: string
+  rwa?: boolean
+  token2022?: boolean
+}
+export type Pair = {
+  collateral: string
+  liability: string
+  maxLtv: number
+  liqLtv: number
+  maxDiscount?: number
+  minDiscount?: number
+  supplyCap?: number
+  borrowCap?: number
+}
+export type DueDiligence = {
+  subject: string
+  safetyScore: number
+  rows: { label: string; value: string; href?: string }[]
+}
+// A Kamino market the server reads. Token ids index TOKENS.
+export type Market = {
+  id: string
+  name: string
+  kaminoMarket: string
+  reserves: Record<string, string>
+  collateral: string[]
+  loans: string[]
+  pairs: Pair[]
+}
+// One Nysa curates, with its own page.
+export type LiveMarket = Market & { farmPoints?: boolean; blurb: string; dueDiligence: DueDiligence }
+export type Loop = {
+  id: string
+  market: string
+  collateral: string
+  debt: string
+  maxLeverage: number
+  lookupTable: string
+  priceYield?: boolean
+  betaOnly?: boolean
+  fullName: string
+  blurb: string
+}
+export type Vault = { id: string; name: string; address: string; farmPoints?: boolean; description: string }
+
 export const DOCS_URL = 'https://nysa-finance.gitbook.io/nysa'
 export const TOS_URL = `${DOCS_URL}/protocol-info/term-of-service`
 // Public by design (it ships in the page): the project's allowed domains on Reown stop others from using it.
 export const WALLETCONNECT_PROJECT_ID = 'fe76c05c2791f7d71839bb257f55afb5'
 // Loops are released to everyone (once NYSA_LOOP_RISK_OWNER / _APPROVED_AT are set); a betaOnly loop stays with LOOP_WALLETS
 export const LOOP_ENABLED = true
-export const explorer = (addr) => `https://solscan.io/account/${addr}`
-export const txUrl = (sig) => `https://solscan.io/tx/${sig}`
+export const explorer = (addr: string) => `https://solscan.io/account/${addr}`
+export const txUrl = (sig: string) => `https://solscan.io/tx/${sig}`
 
 // `price` only shows until the first market update arrives.
-export const TOKENS = {
+export const TOKENS: Record<string, Token> = {
   'svm-usdy': {
     token_id: 'svm-usdy',
     name: 'USDY',
@@ -71,7 +123,7 @@ export const TOKENS = {
   },
 }
 
-const dueDiligence = {
+const dueDiligence: DueDiligence = {
   subject: 'USDY (Ondo)',
   safetyScore: 10,
   rows: [
@@ -90,7 +142,7 @@ const dueDiligence = {
   ],
 }
 
-export const LIVE = [
+export const LIVE: LiveMarket[] = [
   {
     id: 'sol-usdy-usdc',
     name: 'USDY Ondo Market',
@@ -125,7 +177,7 @@ export const LIVE = [
 // scripts/create-loop-lut.js (without it an open is over Solana's transaction size limit), then the mainnet-fork
 // check of open and close. A route through a DEX not in server/program-policy.js is refused.
 // ponytail: one loop per market, the API names a loop by its market; key it by loop id when a market needs two.
-export const LOOPS = [
+export const LOOPS: Loop[] = [
   {
     id: 'usdy',
     market: 'sol-usdy-usdc',
@@ -164,12 +216,12 @@ export const LOOPS = [
     blurb: 'oTFY is a yield-bearing token issued by Obligate: its price rises as it earns.',
   },
 ]
-export const loopById = (id) => LOOPS.find((l) => l.id === id)
-export const loopByMarket = (marketId) => LOOPS.find((l) => l.market === marketId)
+export const loopById = (id: string) => LOOPS.find((l) => l.id === id)
+export const loopByMarket = (marketId: string) => LOOPS.find((l) => l.market === marketId)
 
 // Kamino markets Nysa doesn't curate where a loop runs: the server reads them like LIVE ones (reserves, positions,
 // price history), but they have no page, no Borrow row and no supply or borrow through Nysa.
-const LOOP_ONLY_MARKETS = [
+const LOOP_ONLY_MARKETS: Market[] = [
   {
     id: 'sol-susdai-usdc',
     name: 'sUSDai Market',
@@ -195,11 +247,11 @@ const LOOP_ONLY_MARKETS = [
     pairs: [{ collateral: 'svm-otfy', liability: 'svm-usdc', maxLtv: 75, liqLtv: 80 }],
   },
 ]
-export const MARKETS = [...LIVE, ...LOOP_ONLY_MARKETS]
-export const loopMarket = (loop) => MARKETS.find((m) => m.id === loop.market)
+export const MARKETS: Market[] = [...LIVE, ...LOOP_ONLY_MARKETS]
+export const loopMarket = (loop: Loop) => MARKETS.find((m) => m.id === loop.market)!
 
 // Kamino markets a vault may allocate to that Nysa doesn't curate (no page here), for the vault's exposure.
-export const OTHER_MARKETS = [
+export const OTHER_MARKETS: Pick<Market, 'kaminoMarket' | 'name' | 'collateral'>[] = [
   {
     kaminoMarket: 'HMNm3ZrAvG4zKVv5zpMDA6DKduc612156RUsdAAZf4TC',
     name: 'Plume Vaults Market',
@@ -213,7 +265,7 @@ export const OTHER_MARKETS = [
 ]
 
 // Name, token, allocations and exposure are read on-chain (server/vault.js).
-export const VAULTS = [
+export const VAULTS: Vault[] = [
   {
     id: 'rwa-prime',
     name: 'RWA Prime',
@@ -223,10 +275,10 @@ export const VAULTS = [
       'RWA Prime is a USDC vault on Kamino curated by Nysa, allocating deposits to carefully selected lending markets backed by high-quality, lower-risk tokenized real-world assets.',
   },
 ]
-export const vaultById = (id) => VAULTS.find((v) => v.id === id)
-export const tok = (id) => TOKENS[id]
-export const marketById = (id) => LIVE.find((m) => m.id === id)
-export const tokensOf = (m) => [...new Set([...m.collateral, ...m.loans])].map(tok)
+export const vaultById = (id: string) => VAULTS.find((v) => v.id === id)
+export const tok = (id: string) => TOKENS[id]
+export const marketById = (id: string) => LIVE.find((m) => m.id === id)
+export const tokensOf = (m: Market) => [...new Set([...m.collateral, ...m.loans])].map(tok)
 // loan tokens first: the Swap page opens on "sell USDC"
 export const swapTokens = [
   ...new Set(

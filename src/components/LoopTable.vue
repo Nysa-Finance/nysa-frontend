@@ -1,7 +1,7 @@
 <script setup>
 // The loops a wallet can open, one row each; a row opens its loop.
-import { tok } from '../../shared/config.js'
-import { pct, usd, leverageText } from '../../shared/format.js'
+import { tok } from '../../shared/config.ts'
+import { pct, usd, leverageText } from '../../shared/format.ts'
 import TokenIcon from './TokenIcon.vue'
 
 defineProps({

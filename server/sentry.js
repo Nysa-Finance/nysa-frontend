@@ -10,7 +10,7 @@
 // Checks are booleans, true = alert. Null, missing or stale is "off" (grey): never read as passed.
 // "none" = there is nothing to check (no multisig on that market): shown, but out of every summary.
 import { readFile } from 'node:fs/promises'
-import { TOKENS } from '../shared/config.js'
+import { TOKENS } from '../shared/config.ts'
 
 const FILE = process.env.SENTRY_STATUS_FILE || '/sentry/status.json'
 const MAX_AGE_SEC = 60 // its loops run every 4 to 8 seconds

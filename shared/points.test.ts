@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { parsePoints, snapshotPoints, pointsCsv } from './points.js'
-import { DAY } from './finance.js'
+import { parsePoints, snapshotPoints, pointsCsv } from './points.ts'
+import { DAY } from './finance.ts'
 
 const b = parsePoints('address,cumulative_points,last_supplied_usd,last_snapshot_ts\nB,1,2,100\nA,5,9,200\n')
 assert.deepEqual(
@@ -15,12 +15,14 @@ assert.equal(b.updatedTs, 200)
 // Farm Points accrue on the lower balance of the interval: A held $1000 for 1.5 days → 1500 points; B went from 1000 to
 // 200 (only 200 stayed the whole time) → 300; the sniper S was in at the last snapshot and is out now → 0; D added
 // $500 since (it counts from the next snapshot) → 1500; newcomer C starts at 0.
-const prev = [
-  ['A', 1000],
-  ['B', 1000],
-  ['S', 10_000],
-  ['D', 1000],
-].map(([address, supplied]) => ({ address, points: 10, supplied, ts: 0 }))
+const prev = (
+  [
+    ['A', 1000],
+    ['B', 1000],
+    ['S', 10_000],
+    ['D', 1000],
+  ] as [string, number][]
+).map(([address, supplied]) => ({ address, points: 10, supplied, ts: 0 }))
 const snap = snapshotPoints(
   prev,
   new Map([
@@ -31,7 +33,7 @@ const snap = snapshotPoints(
   ]),
   1.5 * DAY,
 )
-const ptsOf = (a) => snap.find((r) => r.address === a).points
+const ptsOf = (a: string) => snap.find((r) => r.address === a)!.points
 assert.deepEqual([ptsOf('A'), ptsOf('B'), ptsOf('S'), ptsOf('D')], [1510, 310, 10, 1510])
 assert.deepEqual(
   snap.find((r) => r.address === 'S'),

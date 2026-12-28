@@ -1,8 +1,8 @@
 <script setup>
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { pct } from '../../shared/format.js'
-import { windowApy, dailyApySeries } from '../../shared/finance.js'
-import { niceTicks } from '../../shared/chart.js'
+import { pct } from '../../shared/format.ts'
+import { windowApy, dailyApySeries } from '../../shared/finance.ts'
+import { niceTicks } from '../../shared/chart.ts'
 
 const props = defineProps({ token: Object, history: Object, currentApy: Number })
 

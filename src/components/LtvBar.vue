@@ -1,6 +1,6 @@
 <script setup>
 // How close a loan-to-value is to liquidation: a green-to-red track, the LTV as a white marker, the limit as a tick.
-import { pct } from '../../shared/format.js'
+import { pct } from '../../shared/format.ts'
 
 defineProps({ ltv: { type: Number, required: true }, liqLtv: { type: Number, required: true } }) // both in %
 </script>

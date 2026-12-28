@@ -3,7 +3,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { state } from '../store.js'
-import { DOCS_URL, LOOP_ENABLED } from '../../shared/config.js'
+import { DOCS_URL, LOOP_ENABLED } from '../../shared/config.ts'
 
 defineProps({ strip: Boolean })
 

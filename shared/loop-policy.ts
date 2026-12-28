@@ -12,21 +12,26 @@ export const DEFAULT_LOOP_LIMITS = Object.freeze({
   maxQuoteAgeSeconds: 15,
 })
 
-const finite = (value) => typeof value === 'number' && Number.isFinite(value)
-const decimalText = (value, label) => {
+type DecimalInput = string | number
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const decimalText = (value: DecimalInput, label: string) => {
   if ((typeof value !== 'string' && typeof value !== 'number') || String(value).trim() === '')
     throw new TypeError(`Invalid ${label}`)
   const result = new D(String(value))
   if (!result.isFinite() || result.isNegative()) throw new TypeError(`Invalid ${label}`)
   return result
 }
-const compact = (value, places = 12) =>
+const compact = (value: Decimal, places = 12) =>
   value
     .toDecimalPlaces(places, D.ROUND_HALF_UP)
     .toFixed()
     .replace(/(?:\.0+|(?:(\.\d*?)0+))$/, '$1')
 
-export function projectedLtvLimitPct(maxBorrowLtvPct, liquidationLtvPct, tighterLimitPct = null) {
+export function projectedLtvLimitPct(
+  maxBorrowLtvPct: number,
+  liquidationLtvPct: number,
+  tighterLimitPct: number | null = null,
+) {
   if (
     !finite(maxBorrowLtvPct) ||
     !finite(liquidationLtvPct) ||
@@ -47,7 +52,7 @@ export function projectedLtvLimitPct(maxBorrowLtvPct, liquidationLtvPct, tighter
   return Math.min(marketLimit, tighterLimitPct)
 }
 
-export function loopExposure(fundingAmount, targetLeverage) {
+export function loopExposure(fundingAmount: DecimalInput, targetLeverage: DecimalInput) {
   const equity = decimalText(fundingAmount, 'funding amount')
   const leverage = decimalText(targetLeverage, 'leverage')
   if (equity.isZero()) throw new RangeError('Invalid funding amount: must be positive')
@@ -65,8 +70,27 @@ export function loopExposure(fundingAmount, targetLeverage) {
   }
 }
 
-export function riskViolations(input, tighterCaps = {}) {
-  const fields = [
+export type RiskInput = {
+  leverage: number
+  projectedLtvPct: number
+  maxBorrowLtvPct: number
+  liquidationLtvPct: number
+  slippageBps: number
+  priceImpactPct: number
+  quoteAgeSeconds: number
+  oracleAgeSeconds: number
+  oracleHeartbeatSeconds: number
+}
+export type RiskCaps = {
+  maxLeverage?: number | null
+  maxProjectedLtvPct?: number | null
+  maxSlippageBps?: number | null
+  maxPriceImpactPct?: number | null
+  maxQuoteAgeSeconds?: number | null
+}
+
+export function riskViolations(input: RiskInput | null | undefined, tighterCaps: RiskCaps = {}) {
+  const fields: (keyof RiskInput)[] = [
     'leverage',
     'projectedLtvPct',
     'maxBorrowLtvPct',
@@ -116,7 +140,19 @@ export function riskViolations(input, tighterCaps = {}) {
   return violations
 }
 
-export function calculateCarryPct({ equity, leverage, collateralYieldPct, borrowCostPct, annualizedCosts = '0' }) {
+export function calculateCarryPct({
+  equity,
+  leverage,
+  collateralYieldPct,
+  borrowCostPct,
+  annualizedCosts = '0',
+}: {
+  equity: DecimalInput
+  leverage: DecimalInput
+  collateralYieldPct: DecimalInput | null | undefined
+  borrowCostPct: DecimalInput | null | undefined
+  annualizedCosts?: DecimalInput
+}) {
   if (collateralYieldPct == null || borrowCostPct == null) return null
   const initial = decimalText(equity, 'equity')
   const multiple = decimalText(leverage, 'leverage')
@@ -130,7 +166,7 @@ export function calculateCarryPct({ equity, leverage, collateralYieldPct, borrow
   return compact(annualNet.div(initial).mul(100), 8)
 }
 
-export function carryNeedsAcknowledgement(carryPct) {
+export function carryNeedsAcknowledgement(carryPct: DecimalInput | null | undefined) {
   if (carryPct == null) return false
   if ((typeof carryPct !== 'string' && typeof carryPct !== 'number') || String(carryPct).trim() === '')
     throw new TypeError('Invalid estimated carry')

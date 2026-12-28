@@ -2,7 +2,7 @@
 // shaped like a Wallet Standard wallet. It only signs: the store sends through our backend, with the build's intent.
 // Loaded only when picked.
 import { getBase58Encoder } from '@solana/kit'
-import { WALLETCONNECT_PROJECT_ID } from '../shared/config.js'
+import { WALLETCONNECT_PROJECT_ID } from '../shared/config.ts'
 import { withSignature, fromBase64, toBase64 } from './wallets.js'
 
 const WC_NAME = 'WalletConnect'

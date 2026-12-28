@@ -7,9 +7,9 @@ import { getSnapshot, refreshMarketForExecution } from '../market.js'
 import { getAccount } from '../account.js'
 import { compileAtomicTransaction, sendSigned, UserError } from '../tx.js'
 import { read, HISTORY } from '../storage.js'
-import { priceApy } from '../../shared/finance.js'
-import { DEFAULT_LOOP_LIMITS } from '../../shared/loop-policy.js'
-import { LOOP_ENABLED, LOOPS, TOKENS, loopByMarket, loopMarket } from '../../shared/config.js'
+import { priceApy } from '../../shared/finance.ts'
+import { DEFAULT_LOOP_LIMITS } from '../../shared/loop-policy.ts'
+import { LOOP_ENABLED, LOOPS, TOKENS, loopByMarket, loopMarket } from '../../shared/config.ts'
 import { evaluateLoopActionReadiness, evaluateLoopStrategy, LOOP_ALLOWED_MARKET_IDS } from '../strategy.js'
 import {
   LoopPreviewError,
