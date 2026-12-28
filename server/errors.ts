@@ -2,6 +2,19 @@
 // refusal, on-chain failure and unexpected server error goes through here, so a new feature gets readable errors for free.
 import { randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
+import {
+  SOLANA_ERROR__INSTRUCTION_ERROR__COMPUTATIONAL_BUDGET_EXCEEDED,
+  SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
+  SOLANA_ERROR__INSTRUCTION_ERROR__PROGRAM_FAILED_TO_COMPLETE,
+  SOLANA_ERROR__TRANSACTION_ERROR__ACCOUNT_IN_USE,
+  SOLANA_ERROR__TRANSACTION_ERROR__ACCOUNT_NOT_FOUND,
+  SOLANA_ERROR__TRANSACTION_ERROR__ALREADY_PROCESSED,
+  SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
+  SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_FEE,
+  SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_RENT,
+  SOLANA_ERROR__TRANSACTION_ERROR__WOULD_EXCEED_MAX_ACCOUNT_COST_LIMIT,
+  SOLANA_ERROR__TRANSACTION_ERROR__WOULD_EXCEED_MAX_BLOCK_COST_LIMIT,
+} from '@solana/kit'
 
 const require = createRequire(import.meta.url)
 const klend = require('@kamino-finance/klend-sdk/dist/@codegen/klend/errors/index.js')
@@ -104,6 +117,29 @@ const runtimeName = (err: ChainError): string => {
   return typeof ix === 'string' ? ix : Object.keys(err ?? {})[0]
 }
 
+// When the RPC refuses a send, @solana/kit takes the chain error out of the context and puts it in `cause`, as its own
+// numeric code: back to the name the RPC used.
+const KIT_NAMES: Record<number, string> = {
+  [SOLANA_ERROR__TRANSACTION_ERROR__ACCOUNT_IN_USE]: 'AccountInUse',
+  [SOLANA_ERROR__TRANSACTION_ERROR__ACCOUNT_NOT_FOUND]: 'AccountNotFound',
+  [SOLANA_ERROR__TRANSACTION_ERROR__ALREADY_PROCESSED]: 'AlreadyProcessed',
+  [SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND]: 'BlockhashNotFound',
+  [SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_FEE]: 'InsufficientFundsForFee',
+  [SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_RENT]: 'InsufficientFundsForRent',
+  [SOLANA_ERROR__TRANSACTION_ERROR__WOULD_EXCEED_MAX_ACCOUNT_COST_LIMIT]: 'WouldExceedMaxAccountCostLimit',
+  [SOLANA_ERROR__TRANSACTION_ERROR__WOULD_EXCEED_MAX_BLOCK_COST_LIMIT]: 'WouldExceedMaxBlockCostLimit',
+  [SOLANA_ERROR__INSTRUCTION_ERROR__COMPUTATIONAL_BUDGET_EXCEEDED]: 'ComputationalBudgetExceeded',
+  [SOLANA_ERROR__INSTRUCTION_ERROR__PROGRAM_FAILED_TO_COMPLETE]: 'ProgramFailedToComplete',
+}
+export function chainErrorOf(error: any): ChainError {
+  const own = error?.context?.err ?? error?.err
+  if (own) return own
+  const cause = error?.cause?.context
+  if (cause?.__code === SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM)
+    return { InstructionError: [cause.index, { Custom: cause.code }] }
+  return KIT_NAMES[cause?.__code] ?? null
+}
+
 // A failed Solana transaction or simulation → a user sentence, or null when nothing is recognized.
 // The innermost failing program owns the error code: a failed CPI aborts the whole transaction, so outer programs
 // only repeat it.
@@ -193,7 +229,7 @@ export function explain(
   fallback: string,
   busy = 'The Solana network connection is busy right now. Try again in a few seconds.',
 ) {
-  const chain = chainError(error?.context?.logs ?? error?.logs, error?.context?.err ?? error?.err)
+  const chain = chainError(error?.context?.logs ?? error?.logs, chainErrorOf(error))
   if (chain) return { status: 409, error: chain }
   if (isTransient(error)) {
     console.warn(`[${scope}] transient`, error?.message)
