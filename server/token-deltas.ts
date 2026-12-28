@@ -1,9 +1,11 @@
-// @ts-nocheck
-export function confirmedTokenDeltas(meta) {
+type TokenBalance = { accountIndex: number; mint?: string; owner?: string; uiTokenAmount?: { amount: string } }
+type TransactionMeta = { preTokenBalances?: readonly TokenBalance[]; postTokenBalances?: readonly TokenBalance[] }
+
+export function confirmedTokenDeltas(meta: TransactionMeta | null | undefined) {
   if (!meta || !Array.isArray(meta.preTokenBalances) || !Array.isArray(meta.postTokenBalances)) return []
   const pre = new Map(meta.preTokenBalances.map((item) => [item.accountIndex, item]))
   const post = new Map(meta.postTokenBalances.map((item) => [item.accountIndex, item]))
-  const changes = new Map()
+  const changes = new Map<string, { owner: string; mint: string; delta: bigint }>()
   for (const index of new Set([...pre.keys(), ...post.keys()])) {
     const before = pre.get(index)
     const after = post.get(index)

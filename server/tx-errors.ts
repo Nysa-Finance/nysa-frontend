@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Every transaction that failed for a reason other than the user saying no: refused while building or simulating,
 // refused while relaying, landed and failed on-chain, or failed where only the page sees it (phase 'browser': anyone can
 // send those, so they are claims, not facts). One SQLite file in DATA_DIR, so it survives deploys; rows are
@@ -14,6 +13,59 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { chainError, chainFailure, chainKind, isTransient } from './errors.ts'
 import { DIR } from './storage.ts'
+
+type Kind = 'investigate' | 'expected' | 'network'
+type Phase = 'preview' | 'build' | 'send' | 'chain' | 'browser'
+export type Context = {
+  phase: Phase
+  action?: string
+  market?: string | null
+  token?: string | null
+  amount?: string | number | null
+  wallet?: string | null
+  signature?: string | null
+}
+type Failure = { kind: Kind; cause: string; message: string }
+type Chain = { logs: readonly string[]; err: unknown }
+type LandedTransaction = {
+  blockTime?: number | bigint | null
+  transaction?: { message?: { accountKeys?: readonly unknown[] } }
+  meta?: { logMessages?: readonly string[] | null } | null
+}
+type PageReport = Omit<Context, 'phase' | 'signature'> & {
+  walletApp?: string
+  page?: string
+  status?: number
+  message?: string
+  cause?: string
+  stack?: string
+}
+type Group = {
+  grp: string
+  kind: Kind
+  phase: Phase
+  action: string
+  cause: string
+  times: number
+  wallets: number
+  first: number
+  last: number
+  release: string
+}
+type ErrorRow = Failure & {
+  id: number
+  at: number
+  release: string
+  phase: Phase
+  action: string
+  market: string | null
+  token: string | null
+  amount: string | null
+  wallet: string | null
+  signature: string | null
+  grp: string
+  detail: string
+}
 
 const DAY_MS = 86_400_000
 const KEEP_MS = 90 * DAY_MS
@@ -50,15 +102,15 @@ const SCHEMA = `
 `
 
 // RPC errors can carry the provider's URL (its key included); control characters could forge terminal output.
-const clean = (value, max = 300) =>
+const clean = (value: unknown, max = 300) =>
   String(value)
     .replace(/\b(?:https?|wss?):\/\/\S+/gi, '<url>')
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
     .slice(0, max)
-const text = (value, max = 80) => (value == null || value === '' ? null : clean(value, max))
+const text = (value: unknown, max = 80) => (value == null || value === '' ? null : clean(value, max))
 
 // The same failure with another amount or address belongs to the same group.
-const generic = (message) =>
+const generic = (message: string) =>
   message.replace(/\b[1-9A-HJ-NP-Za-km-z]{32,90}\b/g, '<key>').replace(/\d+(?:[.,]\d+)*/g, '#')
 
 // Our own validation messages ("Invalid amount", "above your borrow limit"), and authorizations that ran out.
@@ -69,19 +121,19 @@ const EXPIRED = /expired|already used|Unknown transaction, please|Build a fresh|
 const PAGE_EXPECTED = /needs a little SOL|Connect a Solana wallet|without a Solana account|may still be pending/i
 const PAGE_NETWORK =
   /Load failed|Failed to fetch|NetworkError|dynamically imported module|not confirmed within|expired before landing/i
-function pageKind(status, message) {
+function pageKind(status: number | undefined, message: string): Kind {
   if (status === 403 || status === 429 || PAGE_EXPECTED.test(message)) return 'expected'
-  if (status >= 500 || PAGE_NETWORK.test(message) || isTransient({ message })) return 'network'
+  if (status! >= 500 || PAGE_NETWORK.test(message) || isTransient({ message })) return 'network'
   return 'investigate'
 }
-const browserOf = (userAgent) => {
+const browserOf = (userAgent: string) => {
   const name = /Firefox|FxiOS/.exec(userAgent) ? 'Firefox' : /Edg|Chrome|CriOS|Safari/.exec(userAgent)?.[0]
   const system = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(userAgent)?.[0]
   return `${name ?? 'unknown'} on ${system ?? 'unknown'}`
 }
 
 // The program logs and chain error, wherever the layers above kept them (the error, its RPC context, its cause).
-function chainDetails(error) {
+function chainDetails(error: any): Chain | null {
   for (let e = error, depth = 0; e && depth < 4; e = e.cause, depth++) {
     const logs = e.context?.logs ?? e.logs
     const err = e.context?.err ?? e.err
@@ -90,7 +142,7 @@ function chainDetails(error) {
   return null
 }
 
-function describe(error, chain) {
+function describe(error: any, chain: Chain | null): Failure {
   const message = clean(error?.message ?? error)
   if (chain) {
     const { program, code, name } = chainFailure(chain.logs, chain.err)
@@ -107,8 +159,18 @@ function describe(error, chain) {
   return { kind, cause: `${type}: ${generic(message)}`, message }
 }
 
-export function createTxErrorLog({ path, release = '', now = Date.now, retryMs = 5_000 } = {}) {
-  let db = null
+export function createTxErrorLog({
+  path,
+  release = '',
+  now = Date.now,
+  retryMs = 5_000,
+}: {
+  path: string
+  release?: string
+  now?: () => number
+  retryMs?: number
+}) {
+  let db: DatabaseSync | null = null
   const open = () => {
     if (db) return db
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
@@ -117,22 +179,22 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
     return (db = opened)
   }
   // Logging must never change what happens to a transaction.
-  const safely = (run) => {
+  const safely = (run: () => void) => {
     try {
       return run()
-    } catch (error) {
+    } catch (error: any) {
       console.error('[tx-errors]', error?.message)
     }
   }
 
   // Each wallet's last build: a relay request or a landed signature doesn't say which action it is.
   // ponytail: in memory, so a failure landing across a deploy is missed; store it with the errors if that matters.
-  const builds = new Map()
-  const retrying = new Set()
+  const builds = new Map<string, { at: number; context: Context }>()
+  const retrying = new Set<string>()
 
-  function insert({ kind, cause, message }, context, detail) {
+  function insert({ kind, cause, message }: Failure, context: Context, detail: unknown) {
     const { phase, wallet } = context
-    const about = { ...builds.get(wallet)?.context, ...context }
+    const about = { ...builds.get(wallet!)?.context, ...context }
     const action = text(about.action) ?? 'unknown'
     const group = createHash('sha256').update(`${phase}|${action}|${cause}`).digest('hex').slice(0, 8)
     open()
@@ -170,9 +232,9 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
       .run(now() - KEEP_MS, MAX_ROWS, MAX_BROWSER_ROWS)
   }
 
-  const trimmed = (logs) => logs.slice(-MAX_LOG_LINES).map((line) => clean(line, 200))
+  const trimmed = (logs: readonly string[]) => logs.slice(-MAX_LOG_LINES).map((line) => clean(line, 200))
 
-  function record(error, context) {
+  function record(error: any, context: Context) {
     safely(() => {
       const chain = chainDetails(error)
       const detail = chain
@@ -187,7 +249,7 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
     })
   }
 
-  function insertLanded(signature, err, logs, transaction) {
+  function insertLanded(signature: string, err: unknown, logs: readonly string[], transaction: LandedTransaction) {
     const wallet = String(transaction.transaction?.message?.accountKeys?.[0] ?? '')
     const build = builds.get(wallet)
     const landedAt = transaction.blockTime == null ? now() : Number(transaction.blockTime) * 1000
@@ -202,13 +264,13 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
 
   return {
     // Runs one step of a transaction and records why it failed; the error goes on to the route unchanged.
-    async watch(context, run) {
+    async watch<T>(context: Context, run: () => T | Promise<T>) {
       try {
         const result = await run()
         if (context.phase === 'build') {
-          builds.delete(context.wallet)
-          builds.set(context.wallet, { at: now(), context })
-          if (builds.size > MAX_BUILDS) builds.delete(builds.keys().next().value)
+          builds.delete(context.wallet!)
+          builds.set(context.wallet!, { at: now(), context })
+          if (builds.size > MAX_BUILDS) builds.delete(builds.keys().next().value!)
         }
         return result
       } catch (error) {
@@ -220,7 +282,15 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
     // A transaction that landed and failed. Anyone can ask for any signature's status: only those whose fee payer had
     // just built one here are recorded, once each. The status can come before the details (transaction null), and the
     // page stops asking at the first "failed": then they are looked up once more a little later.
-    async landed({ signature, err, logs, transaction }, lookup) {
+    async landed(
+      {
+        signature,
+        err,
+        logs,
+        transaction,
+      }: { signature: string; err: unknown; logs: readonly string[]; transaction?: LandedTransaction | null },
+      lookup?: (signature: string) => Promise<LandedTransaction | null>,
+    ) {
       if (transaction) return safely(() => insertLanded(signature, err, logs, transaction))
       const recent = [...builds.values()].at(-1)
       if (!lookup || !recent || now() - recent.at > LANDING_WINDOW_MS || retrying.has(signature)) return
@@ -229,7 +299,7 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
         await new Promise((resolve) => setTimeout(resolve, retryMs))
         const found = await lookup(signature)
         if (found) safely(() => insertLanded(signature, err, found.meta?.logMessages ?? [], found))
-      } catch (error) {
+      } catch (error: any) {
         console.error('[tx-errors] lookup', clean(error?.message))
       } finally {
         retrying.delete(signature)
@@ -238,7 +308,7 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
 
     // Sent by a page. A refusal or an on-chain failure the server has just recorded for this wallet isn't stored twice.
     reported(
-      { action, market, token, amount, wallet, walletApp, page, status, message, cause, stack },
+      { action, market, token, amount, wallet, walletApp, page, status, message, cause, stack }: PageReport,
       userAgent = '',
     ) {
       safely(() => {
@@ -277,23 +347,26 @@ export function createTxErrorLog({ path, release = '', now = Date.now, retryMs =
              (SELECT release FROM errors f WHERE f.grp = g.grp ORDER BY f.at LIMIT 1) AS release
            FROM errors g WHERE ? OR g.kind = 'investigate' GROUP BY g.grp ORDER BY last DESC`,
         )
-        .all(all ? 1 : 0),
+        .all(all ? 1 : 0) as Group[],
 
-    failures: (group, limit = 5) =>
-      open().prepare('SELECT * FROM errors WHERE grp = ? ORDER BY at DESC, id DESC LIMIT ?').all(group, limit),
+    failures: (group: string, limit = 5) =>
+      open()
+        .prepare('SELECT * FROM errors WHERE grp = ? ORDER BY at DESC, id DESC LIMIT ?')
+        .all(group, limit) as ErrorRow[],
   }
 }
 
 // Chain errors can hold bigints, which JSON refuses.
-const jsonSafe = (value) => JSON.parse(JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? String(v) : v)))
+const jsonSafe = (value: unknown) =>
+  JSON.parse(JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? String(v) : v)))
 
 export const txErrors = createTxErrorLog({
   path: join(DIR, 'tx-errors/errors.db'),
   release: process.env.RELEASE || '',
 })
 
-function report(argument) {
-  const when = (at) => new Date(at).toISOString().slice(0, 16).replace('T', ' ')
+function report(argument?: string) {
+  const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ')
   if (argument && argument !== 'all') {
     const failures = txErrors.failures(argument)
     if (!failures.length) return console.log(`No group ${argument}.`)

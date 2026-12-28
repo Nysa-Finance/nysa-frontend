@@ -1,5 +1,10 @@
-// @ts-nocheck
-export async function runWithRequestAbortSignal(req, res, operation) {
+import type { EventEmitter } from 'node:events'
+
+export async function runWithRequestAbortSignal<T>(
+  req: EventEmitter,
+  res: EventEmitter & { writableEnded: boolean },
+  operation: (signal: AbortSignal) => T | Promise<T>,
+) {
   const controller = new AbortController()
   const abort = () => {
     if (!controller.signal.aborted) controller.abort(new DOMException('Client disconnected.', 'AbortError'))

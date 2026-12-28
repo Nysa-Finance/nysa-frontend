@@ -1,8 +1,10 @@
-// @ts-nocheck
 import assert from 'node:assert/strict'
 import {
   AccountRole,
   address,
+  type Address,
+  type Blockhash,
+  type Instruction,
   appendTransactionMessageInstructions,
   compileTransaction,
   createTransactionMessage,
@@ -44,9 +46,9 @@ function transaction(
     withLighthouse = false,
     withTokenProgramReadonly = false,
     withLookup = false,
-    lookupAddress = lookupTable,
+    lookupAddress = lookupTable as Address,
     guardSigner = null,
-    blockhash = system,
+    blockhash = system as Address,
     lighthouseData = Uint8Array.from([5, 0, 6, 0, 0]),
     lighthouseAccounts = [{ address: tokenProgram, role: AccountRole.READONLY }],
   } = {},
@@ -56,7 +58,7 @@ function transaction(
     { address: recipient, role: AccountRole.WRITABLE },
   ]
   if (withTokenProgramReadonly) accounts.push({ address: tokenProgram, role: AccountRole.READONLY })
-  const instructions = [
+  const instructions: Instruction[] = [
     {
       programAddress: klend,
       accounts,
@@ -75,7 +77,11 @@ function transaction(
   let message = pipe(
     createTransactionMessage({ version: 0 }),
     (tx) => setTransactionMessageFeePayer(payer.address, tx),
-    (tx) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: String(blockhash), lastValidBlockHeight: 2n }, tx),
+    (tx) =>
+      setTransactionMessageLifetimeUsingBlockhash(
+        { blockhash: String(blockhash) as Blockhash, lastValidBlockHeight: 2n },
+        tx,
+      ),
     (tx) => appendTransactionMessageInstructions(instructions, tx),
   )
   if (withLookup)
@@ -101,7 +107,7 @@ const relayedMessages = []
 const service = createLendingTransactionIntentService({
   intentStore,
   onBuild: (owner) => noteBuilt(owner),
-  build: async (request) => ({
+  build: async (request: any) => ({
     tx: getBase64EncodedWireTransaction(
       transaction(
         request.includeTokenProgramReadonly
@@ -140,7 +146,7 @@ assert.equal(borrowerBuild.intentId, 'lending-1')
 assert.equal(borrowerBuild.intentExpiresAt, now + 100)
 const borrowerSigned = await signedMessage(borrowerBuild.tx)
 await assert.rejects(
-  service.send({ tx: borrowerSigned, wallet }),
+  service.send({ tx: borrowerSigned, wallet } as any),
   /exact transaction intent is required/i,
   'borrower-built transaction cannot fall back to legacy relay when its id is omitted',
 )
@@ -280,7 +286,7 @@ for (const [name, lighthouseData, lighthouseAccounts] of [
   ['unknown instruction', Uint8Array.from([255, 0, 0]), []],
   ['assertion missing target account', Uint8Array.from([5, 0, 6, 0, 0]), []],
   ['accountless clock assertion', Uint8Array.from([15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), []],
-]) {
+] as [string, Uint8Array<ArrayBuffer>, never[]][]) {
   const maliciousGuard = await signedMessage(
     getBase64EncodedWireTransaction(
       transaction(Uint8Array.of(99), signer, {
@@ -373,7 +379,7 @@ await assert.doesNotReject(
 // Preview responses have no transaction and must not mint relay authorization.
 const previewService = createLendingTransactionIntentService({
   intentStore,
-  build: async () => ({ quote: { repaid: 1 } }),
+  build: async (_request: any): Promise<any> => ({ quote: { repaid: 1 } }),
   relay: async () => assert.fail('preview cannot relay'),
 })
 assert.deepEqual(

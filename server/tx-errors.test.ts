@@ -1,6 +1,5 @@
-// @ts-nocheck
 import assert from 'node:assert/strict'
-import { createTxErrorLog } from './tx-errors.ts'
+import { createTxErrorLog, type Context } from './tx-errors.ts'
 import { relaySignedTransaction } from './send-safety.ts'
 import { resolveTransactionStatus, UserError } from './tx.ts'
 
@@ -12,7 +11,7 @@ const chainFailure = (logs, err = null) => new UserError('refused', { cause: { l
 
 let clock = Date.UTC(2026, 11, 23)
 const log = createTxErrorLog({ path: ':memory:', release: 'abc1234', now: () => clock, retryMs: 0 })
-const build = { phase: 'build', action: 'borrow', market: 'm', token: 't', amount: '5', wallet: WALLET }
+const build: Context = { phase: 'build', action: 'borrow', market: 'm', token: 't', amount: '5', wallet: WALLET }
 const fail = (error, context = build) =>
   assert.rejects(
     log.watch(context, async () => {
@@ -58,7 +57,7 @@ const landed = (signature, wallet, blockTime = clock / 1000) =>
       meta: { logMessages: [failed(KLEND, 6013)] },
     }),
     onFailed: log.landed,
-  })
+  } as any) // tx.ts still lacks its types
 assert.equal((await landed('sig', WALLET)).status, 'failed')
 await landed('sig', WALLET)
 await landed('stranger', OTHER)
@@ -78,7 +77,7 @@ assert.deepEqual(
 // Relaying: only the wallet is known, the rest comes from its last build.
 await assert.rejects(
   log.watch({ phase: 'send', wallet: WALLET }, () =>
-    relaySignedTransaction({ tx: 'x', wallet: WALLET, refuse: async () => 'Not ours', send: async () => {} }),
+    relaySignedTransaction({ tx: 'x', wallet: WALLET, refuse: async () => 'Not ours', send: async () => '' }),
   ),
 )
 const sent = log.failures(log.groups().find((g) => g.phase === 'send').grp)[0]

@@ -1,6 +1,6 @@
-// @ts-nocheck
 import {
   address,
+  type Address,
   getBase58Decoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
@@ -12,37 +12,35 @@ import { chainError } from './errors.ts'
 const base58 = getBase58Decoder()
 
 export class DefiniteSendRefusal extends Error {
-  constructor(message, options) {
-    super(message, options)
-    this.status = 400
-    this.definite = true
-  }
+  status = 400
+  definite = true
 }
 
 export class SendOutcomeUnknownError extends Error {
-  constructor(signature, cause) {
+  signature: string
+  status = 502
+  ambiguous = true
+  constructor(signature: string, cause: unknown) {
     super('The RPC send response was lost; transaction outcome is unknown.', { cause })
     this.signature = signature
-    this.status = 502
-    this.ambiguous = true
   }
 }
 
-function signedTransactionSignature(tx, wallet) {
+function signedTransactionSignature(tx: string, wallet: string) {
   let decoded
   try {
     decoded = getTransactionDecoder().decode(Uint8Array.from(Buffer.from(tx, 'base64')))
   } catch {
     throw new DefiniteSendRefusal('Invalid signed transaction.')
   }
-  let owner
+  let owner: string
   try {
     owner = String(address(wallet))
   } catch {
     throw new DefiniteSendRefusal('Invalid transaction wallet.')
   }
   const message = getCompiledTransactionMessageDecoder().decode(decoded.messageBytes)
-  const signature = decoded.signatures?.[owner]
+  const signature = decoded.signatures?.[owner as Address]
   if (
     String(message.staticAccounts?.[0]) !== owner ||
     !(signature instanceof Uint8Array) ||
@@ -55,7 +53,19 @@ function signedTransactionSignature(tx, wallet) {
 }
 
 // Only failures before invoking the RPC are definite refusals; any send exception preserves the derived signature.
-export async function relaySignedTransaction({ tx, wallet, refuse, send, onSuccess = () => {} } = {}) {
+export async function relaySignedTransaction({
+  tx,
+  wallet,
+  refuse,
+  send,
+  onSuccess = () => {},
+}: {
+  tx: string
+  wallet: string
+  refuse: (tx: string, wallet: string) => string | null | Promise<string | null>
+  send: (tx: string) => Promise<string>
+  onSuccess?: (signature: string) => void
+}) {
   if (
     typeof tx !== 'string' ||
     typeof wallet !== 'string' ||
@@ -74,7 +84,7 @@ export async function relaySignedTransaction({ tx, wallet, refuse, send, onSucce
     // The RPC simulates before forwarding; a failed simulation means the transaction was never sent.
     if (isSolanaError(error, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE)) {
       const hint =
-        chainError(error.context?.logs, error.context?.err) ??
+        chainError(error.context?.logs, (error.context as { err?: unknown })?.err) ??
         (error.context?.logs ?? []).find((line) => /error|failed/i.test(line))?.replace(/^Program log: /, '')
       throw new DefiniteSendRefusal(
         `The network refused the transaction in simulation, so nothing was sent${hint ? `: ${hint}` : '.'}`,

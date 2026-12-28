@@ -1,4 +1,3 @@
-// @ts-nocheck
 // A page the server doesn't know still renders, but with a 404 status: search engines drop it.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

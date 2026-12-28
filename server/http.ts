@@ -1,9 +1,14 @@
-// @ts-nocheck
 // Request helpers shared by every API route: JSON responses, per-IP rate limits, body parsing and sanctions checks.
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { UserError } from './tx.ts'
 import { isSanctioned, screeningReady } from './screening.ts'
 
-export function send(res, status, body, { type = 'application/json', maxAge = 0 } = {}) {
+export function send(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  { type = 'application/json', maxAge = 0 } = {},
+) {
   res.statusCode = status
   res.setHeader('content-type', type)
   res.setHeader('cache-control', maxAge ? `public, max-age=${maxAge}` : 'no-store')
@@ -11,9 +16,9 @@ export function send(res, status, body, { type = 'application/json', maxAge = 0 
 }
 
 // Only Cloudflare reaches us (tunnel), so CF-Connecting-IP is the real client.
-export const clientIp = (req) => req.headers['cf-connecting-ip'] ?? req.socket.remoteAddress
-const hits = new Map()
-export function limited(req, name, perMinute) {
+export const clientIp = (req: IncomingMessage) => req.headers['cf-connecting-ip'] ?? req.socket.remoteAddress
+const hits = new Map<string, { start: number; n: number }>()
+export function limited(req: IncomingMessage, name: string, perMinute: number) {
   const key = `${name}:${clientIp(req)}`
   const now = Date.now()
   let e = hits.get(key)
@@ -24,7 +29,7 @@ setInterval(() => {
   for (const [k, e] of hits) if (Date.now() - e.start > 60_000) hits.delete(k)
 }, 60_000).unref()
 
-export async function jsonBody(req) {
+export async function jsonBody(req: IncomingMessage) {
   if (!String(req.headers['content-type']).startsWith('application/json'))
     throw new UserError('Expected application/json')
   let raw = ''
@@ -48,7 +53,7 @@ const BLOCKED = {
 export const BLOCKED_LOAN = {
   error: 'This loan belongs to a wallet on a sanctions list, so the Nysa interface cannot liquidate it.',
 }
-export function blocked(res, wallet, { failClosed }) {
+export function blocked(res: ServerResponse, wallet: string, { failClosed }: { failClosed?: boolean }) {
   if (isSanctioned(wallet)) return (send(res, 403, BLOCKED), true)
   if (failClosed && !screeningReady())
     return (send(res, 503, { error: 'Sanctions screening is starting up, please try again shortly.' }), true)

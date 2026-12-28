@@ -1,11 +1,11 @@
-// @ts-nocheck
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { runWithRequestAbortSignal } from './request-signal.ts'
 
 let observeStarted
 let abortedResolve
-const started = new Promise((resolve) => {
+const started = new Promise<AbortSignal>((resolve) => {
   observeStarted = resolve
 })
 const providerAborted = new Promise((resolve) => {
@@ -14,8 +14,8 @@ const providerAborted = new Promise((resolve) => {
 const server = http.createServer((req, res) => {
   void runWithRequestAbortSignal(req, res, async (signal) => {
     observeStarted(signal)
-    await new Promise((resolve) => {
-      if (signal.aborted) return resolve()
+    await new Promise<unknown>((resolve) => {
+      if (signal.aborted) return resolve(null)
       signal.addEventListener('abort', resolve, { once: true })
     })
     abortedResolve(signal.aborted)
@@ -23,9 +23,9 @@ const server = http.createServer((req, res) => {
   })
 })
 
-await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 try {
-  const port = server.address().port
+  const port = (server.address() as AddressInfo).port
   const client = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/loop-preview' })
   client.on('error', () => {})
   client.end('{"fundingAmount":"1"}')
@@ -47,7 +47,7 @@ try {
     clearTimeout(timer)
   }
 } finally {
-  await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
 }
 
 console.log('request disconnect cancellation ok')

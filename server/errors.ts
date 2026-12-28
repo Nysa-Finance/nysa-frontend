@@ -1,4 +1,3 @@
-// @ts-nocheck
 // One place that turns Solana / Kamino / swap failures into a sentence a user can act on. Every simulation, relay
 // refusal, on-chain failure and unexpected server error goes through here, so a new feature gets readable errors for free.
 import { randomBytes } from 'node:crypto'
@@ -20,7 +19,7 @@ const BALANCE =
   "Your wallet doesn't hold enough of this token for that amount (the balance may have changed). Try a smaller amount."
 
 // Kamino Lend errors users actually hit, worded for them; every other code falls back to Kamino's own message.
-const KLEND = {
+const KLEND: Record<string, string> = {
   InsufficientLiquidity: "There isn't enough liquidity in this market for that amount right now.",
   BorrowingAboveUtilizationRateDisabled: `This market is at Kamino's borrowing limit right now, so it can't lend that much. Try a smaller amount or lower leverage.`,
   BorrowLimitExceeded: `This market has reached its total borrow cap. ${TRY_SMALLER}`,
@@ -50,13 +49,13 @@ const KLEND = {
   NoPriceFound: PRICES,
 }
 // Numeric overrides kept from before (6011 is the withdraw-blocked-by-loan case).
-const KLEND_CODES = {
+const KLEND_CODES: Record<number, string> = {
   6011: `That's more than you can withdraw right now: your loan needs this collateral. ${TRY_SMALLER}`,
   6013: "That's above your borrow limit right now (prices and interest move every block). Try a slightly smaller amount.",
 }
 
-const sentence = (s) => (/[.!?]$/.test(s) ? s : `${s}.`)
-const PROGRAMS = {
+const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`)
+const PROGRAMS: Record<string, (code: number) => string | null | undefined> = {
   KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD: (n) => {
     const e = klend.fromCode(n)
     return KLEND_CODES[n] ?? KLEND[e?.name] ?? (e && `Kamino refused this transaction: ${sentence(e.msg)}`)
@@ -70,13 +69,19 @@ const PROGRAMS = {
     return m && `Kamino rewards refused this transaction: ${sentence(m)}`
   },
   JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4: (n) =>
-    ({ 6001: SLIPPAGE, 6017: SLIPPAGE, 6000: 'No swap route is available for this pair right now. Try again.' })[n],
+    (
+      ({
+        6001: SLIPPAGE,
+        6017: SLIPPAGE,
+        6000: 'No swap route is available for this pair right now. Try again.',
+      }) as Record<number, string>
+    )[n],
   TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA: (n) => (n === 1 ? BALANCE : null),
   TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb: (n) => (n === 1 ? BALANCE : null),
 }
 
 // Runtime-level errors (no program ran, or the runtime stopped it).
-const RUNTIME = {
+const RUNTIME: Record<string, string> = {
   AccountNotFound: NO_SOL,
   InsufficientFundsForFee: NO_SOL,
   InsufficientFundsForRent: NO_SOL,
@@ -89,7 +94,11 @@ const RUNTIME = {
   WouldExceedMaxBlockCostLimit: 'The network is congested right now. Try again in a few seconds.',
 }
 
-const runtimeName = (err) => {
+// What an RPC reports for a failed transaction: a name, or an object such as { InstructionError: [index, reason] }.
+type ChainError = any
+type Logs = readonly string[] | null
+
+const runtimeName = (err: ChainError): string => {
   if (typeof err === 'string') return err
   const ix = err?.InstructionError?.[1]
   return typeof ix === 'string' ? ix : Object.keys(err ?? {})[0]
@@ -98,7 +107,7 @@ const runtimeName = (err) => {
 // A failed Solana transaction or simulation → a user sentence, or null when nothing is recognized.
 // The innermost failing program owns the error code: a failed CPI aborts the whole transaction, so outer programs
 // only repeat it.
-export function chainError(logs = [], err = null) {
+export function chainError(logs: Logs = [], err: ChainError = null): string | null {
   logs = Array.isArray(logs) ? logs : []
   if (logs.some((l) => /insufficient lamports/i.test(l))) return NO_SOL
   if (logs.some((l) => /exceeded CUs meter|computational budget exceeded/i.test(l)))
@@ -124,7 +133,7 @@ export function chainError(logs = [], err = null) {
 }
 
 // Which program failed and with what, for the error log (tx-errors.ts). Same rule as above: the innermost one owns it.
-export function chainFailure(logs = [], err = null) {
+export function chainFailure(logs: Logs = [], err: ChainError = null) {
   logs = Array.isArray(logs) ? logs : []
   const failed = logs
     .map((l) => /^Program (\w+) failed: (?:custom program error: 0x([0-9a-f]+))?/i.exec(l))
@@ -132,12 +141,12 @@ export function chainFailure(logs = [], err = null) {
   const program = failed?.[1] ?? null
   const custom = failed?.[2] ? parseInt(failed[2], 16) : err?.InstructionError?.[1]?.Custom
   const code = custom == null ? null : Number(custom)
-  const codegen = {
+  const codegen: Record<string, typeof klend> = {
     KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD: klend,
     KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd: kvault,
   }
   const anchor = logs.map((l) => /Error Code: (\w+)/.exec(l)?.[1]).find(Boolean)
-  const name = codegen[program]?.fromCode(code)?.name ?? anchor ?? (code == null ? runtimeName(err) : null)
+  const name = codegen[program!]?.fromCode(code)?.name ?? anchor ?? (code == null ? runtimeName(err) : null)
   return { program, code, name: name ?? null }
 }
 
@@ -160,24 +169,28 @@ const CONGESTION = new Set(
     'WouldExceedMaxBlockCostLimit',
   ].map((name) => RUNTIME[name]),
 )
-export function chainKind(logs, err, { landed = false } = {}) {
+export function chainKind(
+  logs?: Logs,
+  err?: ChainError,
+  { landed = false } = {},
+): 'network' | 'expected' | 'investigate' {
   const message = chainError(logs, err)
-  if (CONGESTION.has(message)) return 'network'
-  return (landed ? message === SLIPPAGE : EXPECTED.has(message)) ? 'expected' : 'investigate'
+  if (CONGESTION.has(message!)) return 'network'
+  return (landed ? message === SLIPPAGE : EXPECTED.has(message!)) ? 'expected' : 'investigate'
 }
 
 // RPC / network hiccups: worth a "try again in a few seconds", never a scary error.
 const TRANSIENT =
   /-3200[4579]|Block not available|\b429\b|Too Many Requests|rate.?limit|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|socket hang up|\b50[234]\b|Bad Gateway|Service Unavailable|blockhash not found|node is behind|Unable to complete request|temporarily unavailable|provider is busy/i
-export const isTransient = (error) =>
+export const isTransient = (error: any) =>
   TRANSIENT.test(`${error?.message ?? ''} ${error?.context?.__code ?? ''} ${error?.cause?.message ?? ''}`)
 
 // The last stop for an unexpected error: a readable reason when one is recognizable, otherwise a short reference the
 // logs can be searched for. Details stay in the logs (RPC errors can carry provider info).
 export function explain(
-  error,
-  scope,
-  fallback,
+  error: any,
+  scope: string,
+  fallback: string,
   busy = 'The Solana network connection is busy right now. Try again in a few seconds.',
 ) {
   const chain = chainError(error?.context?.logs ?? error?.logs, error?.context?.err ?? error?.err)

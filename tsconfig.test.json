@@ -1,0 +1,7 @@
+{
+  // Tests pass wrong or partial values on purpose: same check as the code, without strict nulls and implicit any.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "strict": false },
+  "include": ["shared/**/*.test.ts", "server/**/*.test.ts", "src/**/*.test.ts", "scripts/**/*.test.ts", "tests"],
+  "exclude": []
+}

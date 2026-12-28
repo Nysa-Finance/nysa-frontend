@@ -1,4 +1,3 @@
-// @ts-nocheck
 // A route that calls anything else is not executable. Add a program only after reviewing it (and its route label
 // below, for a DEX).
 export const APPROVED_PROGRAMS = new Set([
@@ -29,19 +28,21 @@ export const ROUTE_PROGRAM_IDS_BY_LABEL = Object.freeze({
   'Raydium CLMM': Object.freeze(['CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK']),
 })
 
+type Unreviewed = { programId: string | null; routeLabel?: string; reason: string }
+
 export function evaluateProgramPolicy(
-  programIds,
-  routeLabels = [],
-  routeProgramIdsByLabel = {},
+  programIds: string[],
+  routeLabels: string[] = [],
+  routeProgramIdsByLabel: Record<string, readonly string[]> = {},
   approved = APPROVED_PROGRAMS,
-) {
+): { approved: boolean; unreviewed: Unreviewed[] } {
   if (!Array.isArray(programIds) || programIds.length === 0) {
     return {
       approved: false,
       unreviewed: [{ programId: null, reason: 'Route does not identify its invoked programs.' }],
     }
   }
-  const unreviewed = [...new Set(programIds)]
+  const unreviewed: Unreviewed[] = [...new Set(programIds)]
     .filter((programId) => !approved.has(programId))
     .map((programId) => ({ programId, reason: 'Program is not on Nysa’s approved list.' }))
   for (const routeLabel of new Set(routeLabels)) {
