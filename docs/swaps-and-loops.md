@@ -37,6 +37,10 @@ A loop is a Kamino Multiply position: the wallet deposits the collateral, borrow
 more collateral, with a flash loan, in one transaction. Opening and closing are atomic: never split either into steps that
 could leave a position half open.
 
+The flash loan is in the collateral, except when closing would take more of it than the market has: the loan and the
+position's own collateral leave the same reserve at once. Then it is in USDC (`closeFlashBorrowType` in
+`server/loop.ts`). If neither has enough, the error says which token is short.
+
 Loops are listed in `LOOPS` (`shared/config.ts`), each with its own maximum leverage and address lookup table.
 
 ### Limits
