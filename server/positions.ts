@@ -1,8 +1,34 @@
-// @ts-nocheck
 import { createHash } from 'node:crypto'
 import Decimal from 'decimal.js'
+import type { Market, Token } from '../shared/config.ts'
 
-const finitePositiveDecimal = (value, label, allowZero = false) => {
+// The parts of klend-sdk's KaminoObligation read here. Amounts are its BN and Decimal, read as text; each part is
+// optional because the code checks it before trusting a position.
+type Balance = { reserveAddress: unknown; amount: unknown }
+type ObligationStats = {
+  userTotalDeposit?: unknown
+  userTotalBorrow?: unknown
+  borrowLiquidationLimit?: unknown
+  loanToValue?: unknown
+  liquidationLtv?: unknown
+}
+type Obligation = {
+  obligationAddress?: unknown
+  state?: {
+    owner?: unknown
+    deposits?: { depositReserve: unknown; depositedAmount: unknown }[]
+    borrows?: { borrowReserve: unknown; borrowedAmountSf: unknown }[]
+  }
+  refreshedStats?: ObligationStats
+  getDeposits?(): Balance[]
+  getBorrows?(): Balance[]
+  getDepositByReserve?(reserve: any): { amount: unknown } | undefined
+  getBorrowByReserve?(reserve: any): { amount: unknown } | undefined
+}
+// A token as shared/config.ts names it (token_id) or as positions do (tokenId).
+type PositionToken = { tokenId?: string; token_id?: string; mint: string; decimals: number }
+
+const finitePositiveDecimal = (value: unknown, label: string, allowZero = false) => {
   let parsed
   try {
     parsed = new Decimal(String(value))
@@ -20,6 +46,12 @@ export function loopPositionIdentity({
   obligationAddress,
   collateralReserve,
   liabilityReserve,
+}: {
+  wallet?: string
+  marketId?: string
+  obligationAddress?: string
+  collateralReserve?: string
+  liabilityReserve?: string
 } = {}) {
   const fields = [wallet, marketId, obligationAddress, collateralReserve, liabilityReserve]
   if (fields.some((value) => typeof value !== 'string' || !value.trim()))
@@ -27,7 +59,12 @@ export function loopPositionIdentity({
   return `multiply:${createHash('sha256').update(JSON.stringify(fields)).digest('hex')}`
 }
 
-function rawAmount(obligation, method, reserve, label) {
+function rawAmount(
+  obligation: Obligation,
+  method: 'getDepositByReserve' | 'getBorrowByReserve',
+  reserve: string | undefined,
+  label: string,
+) {
   let raw
   try {
     raw = obligation?.[method]?.(reserve)?.amount ?? 0
@@ -37,20 +74,20 @@ function rawAmount(obligation, method, reserve, label) {
   return finitePositiveDecimal(raw, `Multiply ${label}`, true)
 }
 
-function amountInTokens(raw, factor, label) {
+function amountInTokens(raw: Decimal, factor: unknown, label: string) {
   return raw
     .div(finitePositiveDecimal(factor, `${label} mint factor`))
     .toDecimalPlaces(18, Decimal.ROUND_DOWN)
     .toString()
 }
 
-function rawAmountBaseUnits(raw) {
+function rawAmountBaseUnits(raw: Decimal) {
   return raw.toFixed() // Decimal.js fixed form preserves tiny positive interest without exponential notation.
 }
 
 const DEFAULT_RESERVE = '11111111111111111111111111111111'
 
-function obligationBalances(obligation, collateralReserve, liabilityReserve) {
+function obligationBalances(obligation: Obligation, collateralReserve?: string, liabilityReserve?: string) {
   const state = obligation?.state
   if (
     !Array.isArray(state?.deposits) ||
@@ -98,7 +135,8 @@ function obligationBalances(obligation, collateralReserve, liabilityReserve) {
       },
     ]
   })
-  const nonZero = (value) => value != null && finitePositiveDecimal(value, 'Multiply reserve raw amount', true).gt(0)
+  const nonZero = (value: string | null) =>
+    value != null && finitePositiveDecimal(value, 'Multiply reserve raw amount', true).gt(0)
   const unsupportedReserves = [
     ...new Set([
       ...deposits
@@ -119,7 +157,12 @@ function obligationBalances(obligation, collateralReserve, liabilityReserve) {
   return { deposits, borrows, unsupportedReserves }
 }
 
-export function recordIndexedObligation(index, marketAddress, obligationAddress, owner) {
+export function recordIndexedObligation(
+  index: { obligations?: Record<string, string[]>; owners?: Record<string, string> },
+  marketAddress: string,
+  obligationAddress: string,
+  owner: string,
+) {
   if (
     !index ||
     typeof index !== 'object' ||
@@ -139,10 +182,10 @@ export function recordIndexedObligation(index, marketAddress, obligationAddress,
   index.owners[obligationAddress] = owner
 }
 
-export function indexedPositionSummary(obligation) {
+export function indexedPositionSummary(obligation: { refreshedStats?: ObligationStats } | null | undefined) {
   const stats = obligation?.refreshedStats
   if (!stats) return null
-  const numeric = (value) => {
+  const numeric = (value: unknown) => {
     const parsed = Number(String(value ?? '0'))
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
   }
@@ -163,11 +206,15 @@ export function indexedPositionSummary(obligation) {
 
 // The largest deposit and the largest borrow by value, so a liquidation repays the main debt and seizes the main
 // collateral.
-export function obligationPair(m, obligation) {
+type Priced = { amount: unknown; marketValueRefreshed: unknown }
+export function obligationPair(
+  m: Pick<Market, 'reserves' | 'collateral' | 'loans'>,
+  obligation: { deposits?: ReadonlyMap<any, Priced>; borrows?: ReadonlyMap<any, Priced> } | null | undefined,
+) {
   const tokenOf = new Map(Object.entries(m.reserves).map(([id, reserve]) => [reserve, id]))
-  const largest = (positions, ids) =>
+  const largest = (positions: ReadonlyMap<any, Priced> | undefined, ids: string[]) =>
     [...(positions ?? new Map()).entries()]
-      .filter(([reserve, p]) => ids.includes(tokenOf.get(String(reserve))) && Number(p.amount) > 0)
+      .filter(([reserve, p]) => ids.includes(tokenOf.get(String(reserve))!) && Number(p.amount) > 0)
       .sort(([, a], [, b]) => Number(b.marketValueRefreshed) - Number(a.marketValueRefreshed))
       .map(([reserve]) => tokenOf.get(String(reserve)))[0] ?? null
   return { collateral: largest(obligation?.deposits, m.collateral), debt: largest(obligation?.borrows, m.loans) }
@@ -185,11 +232,22 @@ export function multiplyPosition({
   liability,
   collateralMintFactor,
   liabilityMintFactor,
+}: {
+  wallet?: string
+  marketId?: string
+  marketName?: string
+  obligation?: Obligation | null
+  collateralReserve?: string
+  liabilityReserve?: string
+  collateral?: PositionToken
+  liability?: PositionToken
+  collateralMintFactor?: unknown
+  liabilityMintFactor?: unknown
 } = {}) {
   if (!obligation?.obligationAddress || !collateral || !liability) return null
   if (String(obligation.state?.owner ?? '') !== wallet)
     throw new TypeError('Multiply obligation owner does not match the requested wallet.')
-  const normalizeToken = (token) => ({ ...token, tokenId: token.tokenId ?? token.token_id })
+  const normalizeToken = (token: PositionToken) => ({ ...token, tokenId: token.tokenId ?? token.token_id })
   collateral = normalizeToken(collateral)
   liability = normalizeToken(liability)
   for (const token of [collateral, liability]) {
