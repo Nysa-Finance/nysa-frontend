@@ -48,6 +48,16 @@ const utilization = computed(() => {
       </div>
     </div>
   </div>
+  <div class="n-banner split">
+    <div>
+      <div class="n-banner-t">Nysa Vaults are now safer than ever.</div>
+      <div class="n-banner-s">
+        Introducing Sentry: A deterministic agent (currently in Read-Only Mode) designed to detect potential Bad Debt
+        scenarios across markets where Nysa Lending Vaults have exposure.
+      </div>
+    </div>
+    <RouterLink to="/sentry" class="n-btn-sm ghost">Explore Sentry →</RouterLink>
+  </div>
   <div class="n-table ea-table">
     <div class="n-thead ea-grid">
       <div>Vault</div>

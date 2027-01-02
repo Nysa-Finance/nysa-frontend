@@ -99,21 +99,22 @@ const FAQ = [
   [
     'Are decisions made by AI?',
     [
-      'No. Sentry is a deterministic agent. It reads Boolean values and evaluates them against predefined thresholds to determine whether an allocation should be withdrawn.',
+      'No. Sentry is a deterministic agent. It reads Boolean values and evaluates them against predefined thresholds to determine whether an alert should be triggered.',
     ],
   ],
   [
     "What happens if Sentry's private key is compromised?",
     [
-      'Sentry acts as an Allocation Admin. It can manage allocations only for markets previously approved by a 3/4 multisig and protected by a 7-day timelocked wallet.',
-      "It cannot create new allocations. This means that even if Sentry's private key were exposed, it would still be impossible to create new allocations into suspicious markets.",
+      'In Read-only Mode, Sentry has no private key. It only reads public on-chain data and cannot move funds.',
+      'If automatic withdrawals are enabled in the future, Sentry will act as an Allocation Admin. It will manage allocations only for markets previously approved by a 3/4 multisig and protected by a 7-day timelocked wallet.',
+      'It will not be able to create new allocations, so even an exposed private key could not move funds into suspicious markets.',
     ],
   ],
   [
     'What happens if Sentry triggers a false positive?',
     [
-      "Nothing particularly serious. RWA Prime's allocation simply remains in Reserve for a few hours without accruing any yield.",
-      'Following a human review, the allocation can be reactivated if the alert is confirmed to be a false positive.',
+      'No funds move. In Read-only Mode, an alert only notifies the Nysa team, who review it before taking any action.',
+      "If automatic withdrawals are enabled in the future, a false positive would leave RWA Prime's allocation in Reserve for a few hours without accruing any yield, until a human review reactivates it.",
       'We call this approach "Exit First, Ask Later."',
       'It reflects one of our fundamental principles: zero tolerance for bad exposure. Instantly withdrawable liquidity comes first.',
     ],
@@ -123,10 +124,16 @@ const FAQ = [
 
 <template>
   <div class="n-page-head">
-    <h1 class="n-h1">Sentry</h1>
+    <div class="title">
+      <h1 class="n-h1">Sentry</h1>
+      <span class="n-chip warn">Read-only Mode</span>
+    </div>
     <p class="n-sub intro">
-      Sentry is the deterministic agent designed to detect and mitigate Bad Debt exposure across Nysa-Curated Lending
+      Sentry is the deterministic agent designed to detect potential Bad Debt exposure across Nysa-Curated Lending
       Vaults. This dashboard provides all users with real-time visibility into the security checks performed by Sentry.
+    </p>
+    <p class="n-sub intro mode">
+      In Read-only Mode, Sentry can only flag a potential Bad Debt risk. Any action is then validated by a human.
     </p>
   </div>
 
@@ -157,7 +164,7 @@ const FAQ = [
   <!-- The explicit roles repeat the tags on purpose: with display: grid Safari can drop a table's semantics. -->
   <template v-else>
     <section>
-      <h2 id="sentry-markets" class="n-h2">Market exposure</h2>
+      <h2 id="sentry-markets" class="n-h2 st">Market exposure<StatusDot :status="seen(data.markets.status)" word /></h2>
       <div class="n-table">
         <table role="table" aria-labelledby="sentry-markets">
           <thead>
@@ -177,9 +184,8 @@ const FAQ = [
           </thead>
           <tbody>
             <tr v-for="m in data.markets.rows" :key="m.market" class="n-tr m-grid" role="row">
-              <th class="n-cell n-asset head" scope="row" role="rowheader" :abbr="m.name">
-                <TokenIcon :token="tok(m.collateral[0]) ?? { name: m.name }" size="sm" />{{ m.name
-                }}<StatusDot :status="seen(m.status)" class="dot" />
+              <th class="n-cell n-asset head" scope="row" role="rowheader">
+                <TokenIcon :token="tok(m.collateral[0]) ?? { name: m.name }" size="sm" />{{ m.name }}
               </th>
               <td v-for="[k, label, text] in MARKET_CHECKS" :key="k" class="n-cell" role="cell">
                 <span class="lab"
@@ -288,6 +294,16 @@ const FAQ = [
 </template>
 
 <style scoped>
+.title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.mode {
+  margin-top: 8px;
+  color: var(--n-text);
+}
 .intro {
   max-width: 860px;
   line-height: 1.6;
@@ -471,9 +487,6 @@ section {
   }
   .head {
     justify-content: flex-start !important;
-  }
-  .head .dot {
-    margin-left: auto;
   }
   .two .n-tr {
     min-height: 0;

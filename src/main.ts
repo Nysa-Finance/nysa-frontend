@@ -13,7 +13,7 @@ import '@fontsource/poppins/latin-400.css'
 import '@fontsource/poppins/latin-500.css'
 import '@fontsource/poppins/latin-600.css'
 import '@fontsource/poppins/latin-700.css'
-import '@fontsource/instrument-serif/latin-400-italic.css'
+import '@fontsource/playfair-display/latin-700.css'
 import '@fontsource/jetbrains-mono/latin-400.css'
 import '@fontsource/jetbrains-mono/latin-500.css'
 import '@fontsource/inter/latin-400.css'
@@ -47,8 +47,7 @@ const router = createRouter({
           ? { name: 'vault', params: { id: VAULTS[0].id } }
           : { name: 'market-detail', params: to.params, query: to.query },
     },
-    // Hidden for now, open by direct link only. To publish: drop noindex, add it to SideNav and to the sitemap in server/main.ts.
-    { path: '/sentry', name: 'sentry', component: () => import('./pages/Sentry.vue'), meta: { noindex: true } },
+    { path: '/sentry', name: 'sentry', component: () => import('./pages/Sentry.vue') },
     { path: '/analytics', name: 'analytics', component: () => import('./pages/Analytics.vue') },
     { path: '/liquidations', name: 'liquidations', component: () => import('./pages/Liquidations.vue') },
     { path: '/dashboard', redirect: { name: 'earn' } },
