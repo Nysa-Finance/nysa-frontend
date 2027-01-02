@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { trackFailure } from '../analytics.ts'
 import { sendLoopAction, sendLoopSetup, state, priceOf, useTx } from '../store.ts'
 import { LOOP_ENABLED, LOOPS, loopById, loopByMarket, loopMarket, swapTokens, tok } from '../../shared/config.ts'
 import { amt, pct, usd, num, cleanAmount, leverageText as lev } from '../../shared/format.ts'
@@ -283,7 +284,7 @@ function friendly(e) {
   return message
 }
 // Runs a loop action in the shared progress sheet; once, a "prices moved" answer rebuilds it with a fresh quote.
-async function loopAction(label, attempt) {
+async function loopAction(kind, label, attempt) {
   return run([
     {
       label,
@@ -298,6 +299,7 @@ async function loopAction(label, attempt) {
               tx.steps[0] = 'Quote refreshed: approve the updated transaction'
               continue
             }
+            trackFailure(kind, e)
             throw new Error(friendly(e), { cause: e })
           }
         }
@@ -313,7 +315,7 @@ async function openLoop() {
   const collToken = coll.value
   const debtToken = debt.value
   const before = new Set(positions.value.map((p) => p.id))
-  const ok = await loopAction('Open loop', async () => {
+  const ok = await loopAction('loop-open', 'Open loop', async () => {
     await runPreview()
     const actionPreview = preview.value
     const request = currentPreviewRequest()
@@ -349,7 +351,7 @@ async function closeLoop(position) {
   if (!positionView(position).readiness?.executionEnabled) return
   const c = tok(position.collateral.tokenId) // closing sells only the collateral that repays the debt; the rest comes back
   const before = state.balances[c.token_id] ?? 0
-  const ok = await loopAction('Close loop', () =>
+  const ok = await loopAction('loop-close', 'Close loop', () =>
     sendLoopAction('loop-close', { market: position.market.id, positionId: position.id }),
   )
   if (ok)
