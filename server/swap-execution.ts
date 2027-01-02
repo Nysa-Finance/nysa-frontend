@@ -1,4 +1,3 @@
-// @ts-nocheck
 import {
   AccountRole,
   address,
@@ -15,6 +14,10 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
   TRANSACTION_SIZE_LIMIT,
+  type Address,
+  type AddressesByLookupTableAddress,
+  type ReadonlyUint8Array,
+  type TransactionMessageBytesBase64,
 } from '@solana/kit'
 import { TOKEN_PROGRAM_ADDRESS, getTokenDecoder } from '@solana-program/token'
 import { TOKEN_2022_PROGRAM_ADDRESS } from '@solana-program/token-2022'
@@ -27,26 +30,35 @@ import {
 } from '@solana-program/compute-budget'
 import { TOKENS } from '../shared/config.ts'
 import { TOKEN_PROGRAMS, ataOf } from './account.ts'
-import { rpc } from './rpc.ts'
+import { rpc, type SolanaRpc } from './rpc.ts'
 import { chainError } from './errors.ts'
-import { parseSwapQuoteRequest, publicSwapQuote, SWAP_QUOTE_MAX_AGE_MS } from './swap-routes.ts'
+import {
+  parseSwapQuoteRequest,
+  publicSwapQuote,
+  SWAP_QUOTE_MAX_AGE_MS,
+  type Reason,
+  type SwapRequest,
+} from './swap-routes.ts'
 import { evaluateProgramPolicy, ROUTE_PROGRAM_IDS_BY_LABEL } from './program-policy.ts'
-import { TransactionIntentError } from './tx-intent.ts'
-import { FEE_BPS } from './swap.ts'
+import { TransactionIntentError, type Intent, type IntentStore } from './tx-intent.ts'
+import { FEE_BPS, type ProviderInstruction, type RouteLeg, type SwapBuild } from './swap.ts'
+
+type AccountMeta = ProviderInstruction['accounts'][number]
+type DeriveAta = (owner: Address, mint: Address, tokenProgram: Address) => Promise<string>
 
 const SYSTEM_PROGRAM = '11111111111111111111111111111111'
 const RENT_SYSVAR = 'SysvarRent111111111111111111111111111111111'
 const ASSOCIATED_TOKEN_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
 // Token-2022 only for the mints config.ts marks `token2022` (sUSDai, whose transfer hook is unset). A hook would add
 // accounts to WhirlpoolSwapV2, which its fixed account count refuses.
-const tokenProgramOf = (mint) =>
+const tokenProgramOf = (mint: string) =>
   Object.values(TOKENS).some((t) => t.mint === String(mint) && t.token2022)
     ? TOKEN_2022_PROGRAM_ADDRESS
     : TOKEN_PROGRAM_ADDRESS
 const { SetComputeUnitLimit: SET_CU_LIMIT, SetComputeUnitPrice: SET_CU_PRICE } = ComputeBudgetInstruction
-const computeUnitLimit = (data) => getSetComputeUnitLimitInstructionDataDecoder().decode(data).units
-const computeUnitPrice = (data) => getSetComputeUnitPriceInstructionDataDecoder().decode(data).microLamports
-const JUPITER_V6_PROGRAM = 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4'
+const computeUnitLimit = (data: Uint8Array) => getSetComputeUnitLimitInstructionDataDecoder().decode(data).units
+const computeUnitPrice = (data: Uint8Array) => getSetComputeUnitPriceInstructionDataDecoder().decode(data).microLamports
+const JUPITER_V6_PROGRAM: string = 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4'
 const JUPITER_V6_EVENT_AUTHORITY = 'D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf'
 const JUPITER_ROUTE_V2_DISCRIMINATOR = Buffer.from('bb64facc31c4af14', 'hex')
 const WHIRLPOOL_PROGRAM = ROUTE_PROGRAM_IDS_BY_LABEL.Whirlpool[0]
@@ -59,7 +71,10 @@ const MAX_ORACLE_LOSS_BPS = 300 // the minimum output may be worth at most 3% le
 
 export class SwapExecutionError extends Error {}
 
-export function swapIntentStillAuthorized(intent, { executionEnabled, approvedPrograms } = {}) {
+export function swapIntentStillAuthorized(
+  intent: Pick<Intent, 'metadata'> | null | undefined,
+  { executionEnabled, approvedPrograms }: { executionEnabled?: boolean; approvedPrograms?: Set<string> } = {},
+) {
   if (executionEnabled !== true) return false
   const metadata = intent?.metadata ?? {}
   return evaluateProgramPolicy(
@@ -70,20 +85,20 @@ export function swapIntentStillAuthorized(intent, { executionEnabled, approvedPr
   ).approved
 }
 
-function positiveRaw(value, label) {
+function positiveRaw(value: unknown, label: string) {
   if (typeof value !== 'string' || !/^\d+$/.test(value) || BigInt(value) <= 0n)
     throw new SwapExecutionError(`Invalid ${label}.`)
   return BigInt(value)
 }
 
 // The fee amount a route must carry: positive with a Nysa fee, exactly 0 without one.
-function feeRaw(value, label) {
+function feeRaw(value: unknown, label: string) {
   if (FEE_BPS) return positiveRaw(value, label)
   if (String(value) !== '0') throw new SwapExecutionError(`Unexpected ${label}: Nysa takes no fee.`)
   return 0n
 }
 
-export function assertSwapQuoteFresh(quoteAt, currentTime) {
+export function assertSwapQuoteFresh(quoteAt: number, currentTime: number) {
   if (
     !Number.isFinite(currentTime) ||
     !Number.isFinite(quoteAt) ||
@@ -95,7 +110,17 @@ export function assertSwapQuoteFresh(quoteAt, currentTime) {
   return currentTime
 }
 
-export function assertSwapSimulationEffects(request, simulation) {
+// Token balance changes the simulation measured, in base units.
+type SimulatedSwap = {
+  inputDeltaBaseUnits: string
+  outputDeltaBaseUnits: string
+  feeDeltaBaseUnits: string
+  additionalTokenDeltas: { mint: string; deltaBaseUnits: string }[]
+}
+export function assertSwapSimulationEffects(
+  request: { inputAmountBaseUnits: string; minimumOutputBaseUnits: string; feeAmountBaseUnits?: string },
+  simulation: SimulatedSwap,
+) {
   const inputAmount = positiveRaw(request.inputAmountBaseUnits, 'input amount')
   const minimumOutput = positiveRaw(request.minimumOutputBaseUnits, 'minimum output')
   const feeAmount = feeRaw(request.feeAmountBaseUnits, 'fee amount')
@@ -122,7 +147,7 @@ export function assertSwapSimulationEffects(request, simulation) {
   }
 }
 
-function instructionEquals(left, right) {
+function instructionEquals(left: ProviderInstruction, right: ProviderInstruction) {
   return (
     String(left?.programAddress) === String(right?.programAddress) &&
     left?.data instanceof Uint8Array &&
@@ -139,7 +164,7 @@ function instructionEquals(left, right) {
   )
 }
 
-function validateComputeBudgetInstruction(instruction, seen) {
+function validateComputeBudgetInstruction(instruction: ProviderInstruction, seen: { limit: boolean; price: boolean }) {
   if (instruction.accounts.length !== 0 || instruction.data.length === 0)
     throw new SwapExecutionError('Swap route contains malformed compute-budget instructions.')
   const [opcode] = instruction.data
@@ -155,22 +180,28 @@ function validateComputeBudgetInstruction(instruction, seen) {
   }
 }
 
-const roleIs = (meta, role) => meta?.role === role
+const roleIs = (meta: AccountMeta | undefined, role: AccountRole) => meta?.role === role
 
-const DATA_VIEW_READERS = { 1: 'getUint8', 2: 'getUint16', 4: 'getUint32', 8: 'getBigUint64' }
+const DATA_VIEW_READERS = { 1: 'getUint8', 2: 'getUint16', 4: 'getUint32', 8: 'getBigUint64' } as const
+type Cursor = { offset: number }
 
 // Reads the next little-endian integer of `size` bytes from the Jupiter route data and moves the cursor past it.
-function readRoute(data, cursor, size, label) {
+function readRoute(data: Uint8Array, cursor: Cursor, size: 8, label: string): bigint
+function readRoute(data: Uint8Array, cursor: Cursor, size: 1 | 2 | 4, label: string): number
+function readRoute(data: Uint8Array, cursor: Cursor, size: 1 | 2 | 4 | 8, label: string) {
   if (cursor.offset + size > data.length)
     throw new SwapExecutionError(`Jupiter V6 route data is truncated at ${label}.`)
-  const value = new DataView(data.buffer, data.byteOffset + cursor.offset, size)[DATA_VIEW_READERS[size]](0, true)
+  const value = (new DataView(data.buffer, data.byteOffset + cursor.offset, size) as any)[DATA_VIEW_READERS[size]](
+    0,
+    true,
+  )
   cursor.offset += size
   return value
 }
 
-function routeStepMints(routePlan, request) {
+function routeStepMints(routePlan: RouteLeg[], request: SwapRequest) {
   const mints = [request.inputMint, request.outputMint]
-  const indexOf = (mint) => {
+  const indexOf = (mint: string) => {
     let index = mints.indexOf(mint)
     if (index === -1) {
       index = mints.length
@@ -188,7 +219,7 @@ function routeStepMints(routePlan, request) {
 // of the pool's own, which Orca falls back on when the price moves. Returns how many follow the fixed accounts.
 const SUPPLEMENTAL_TICK_ARRAYS = 6 // Orca's AccountsType
 const MAX_SUPPLEMENTAL_TICK_ARRAYS = 3
-function readSupplementalTickArrays(data, cursor) {
+function readSupplementalTickArrays(data: Uint8Array, cursor: Cursor) {
   const unsupported = () =>
     new SwapExecutionError('Jupiter V6 route_v2 contains unsupported WhirlpoolSwapV2 account metadata.')
   const present = readRoute(data, cursor, 1, 'WhirlpoolSwapV2 remaining-account option')
@@ -200,7 +231,7 @@ function readSupplementalTickArrays(data, cursor) {
   return count
 }
 
-function readV2RoutePlan(data, cursor, built, request) {
+function readV2RoutePlan(data: Uint8Array, cursor: Cursor, built: SwapBuild, request: SwapRequest) {
   const count = readRoute(data, cursor, 4, 'V2 route-plan length')
   if (count < 1 || count > 32 || count !== built.routePlan.length) {
     throw new SwapExecutionError('Jupiter V6 route-plan length does not match the provider route.')
@@ -244,7 +275,11 @@ function readV2RoutePlan(data, cursor, built, request) {
 }
 
 // The only layout Jupiter's V2 Build returns for this pair.
-export function decodeJupiterV6RouteInstruction(instruction, request, built) {
+export function decodeJupiterV6RouteInstruction(
+  instruction: ProviderInstruction,
+  request: SwapRequest,
+  built: SwapBuild,
+) {
   if (String(instruction?.programAddress) !== JUPITER_V6_PROGRAM || !(instruction?.data instanceof Uint8Array)) {
     throw new SwapExecutionError('Swap provider returned an unsupported Jupiter router program or data format.')
   }
@@ -306,7 +341,13 @@ const SPL_MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
 // when Nysa takes a fee, then the Orca program and WhirlpoolSwapV2's 15 accounts. Supplemental tick arrays follow.
 const ORCA_ROUTE_V2_ACCOUNT_COUNT = 26
 
-function routeMeta(instruction, index, expectedAddress, expectedRole, label) {
+function routeMeta(
+  instruction: ProviderInstruction,
+  index: number,
+  expectedAddress: unknown,
+  expectedRole: AccountRole,
+  label: string,
+) {
   const meta = instruction.accounts[index]
   if (String(meta?.address) !== String(expectedAddress) || meta?.role !== expectedRole) {
     throw new SwapExecutionError(`Jupiter V6 WhirlpoolSwapV2 ${label} address or account role is invalid.`)
@@ -315,7 +356,12 @@ function routeMeta(instruction, index, expectedAddress, expectedRole, label) {
 
 // Every account that decides where the user's tokens and the fee go is pinned here. The pool's vaults, tick arrays
 // and oracle are Orca's own on-chain constraints, and the amounts are proven by the simulation.
-async function validateJupiterV2WhirlpoolRoute(instruction, request, built, deriveAta = ataOf) {
+async function validateJupiterV2WhirlpoolRoute(
+  instruction: ProviderInstruction,
+  request: SwapRequest,
+  built: SwapBuild,
+  deriveAta: DeriveAta = ataOf,
+) {
   const decoded = decodeJupiterV6RouteInstruction(instruction, request, built)
   if (
     decoded.routeSteps.length !== 1 ||
@@ -335,7 +381,7 @@ async function validateJupiterV2WhirlpoolRoute(instruction, request, built, deri
       `Jupiter V6 WhirlpoolSwapV2 route_v2 must contain exactly ${expectedAccounts} accounts with no trailing metadata.`,
     )
   }
-  const ata = async (mint) => deriveAta(address(request.wallet), address(mint), tokenProgramOf(mint))
+  const ata = async (mint: string) => deriveAta(address(request.wallet), address(mint), tokenProgramOf(mint))
   routeMeta(instruction, 0, request.wallet, AccountRole.READONLY_SIGNER, 'user authority')
   routeMeta(instruction, 1, await ata(request.inputMint), AccountRole.WRITABLE, 'user source token account')
   routeMeta(instruction, 2, await ata(request.outputMint), AccountRole.WRITABLE, 'user destination token account')
@@ -375,7 +421,7 @@ async function validateJupiterV2WhirlpoolRoute(instruction, request, built, deri
     [23, 'tick array 1'],
     [24, 'tick array 2'],
     [25, 'oracle'],
-  ]) {
+  ] as const) {
     if (instruction.accounts[index + f]?.role !== AccountRole.WRITABLE)
       throw new SwapExecutionError(`Jupiter V6 WhirlpoolSwapV2 ${label} account role is invalid.`)
   }
@@ -391,7 +437,12 @@ async function validateJupiterV2WhirlpoolRoute(instruction, request, built, deri
 // the tick arrays and bitmap extension it may cross, closed by Jupiter's placeholder. Raydium itself checks the config,
 // vaults, observation and tick arrays against the pool; the user's accounts, the pool and the fee account are pinned here.
 const RAYDIUM_CLMM_PROGRAM = 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK'
-async function validateJupiterV2RaydiumClmmRoute(instruction, request, built, deriveAta = ataOf) {
+async function validateJupiterV2RaydiumClmmRoute(
+  instruction: ProviderInstruction,
+  request: SwapRequest,
+  built: SwapBuild,
+  deriveAta: DeriveAta = ataOf,
+) {
   const decoded = decodeJupiterV6RouteInstruction(instruction, request, built)
   if (
     decoded.routeSteps.length !== 1 ||
@@ -414,8 +465,8 @@ async function validateJupiterV2RaydiumClmmRoute(instruction, request, built, de
   ) {
     throw new SwapExecutionError('Jupiter V6 Raydium CLMM is admitted for classic SPL Token mints only.')
   }
-  const ata = async (mint) => deriveAta(address(request.wallet), address(mint), TOKEN_PROGRAM_ADDRESS)
-  const meta = (index, expected, role, text) => {
+  const ata = async (mint: string) => deriveAta(address(request.wallet), address(mint), TOKEN_PROGRAM_ADDRESS)
+  const meta = (index: number, expected: unknown, role: AccountRole, text: string) => {
     const item = instruction.accounts[index]
     if (String(item?.address) !== String(expected) || item?.role !== role)
       throw new SwapExecutionError(`Jupiter V6 Raydium CLMM ${text} address or account role is invalid.`)
@@ -447,7 +498,7 @@ async function validateJupiterV2RaydiumClmmRoute(instruction, request, built, de
     [16, 'input vault'],
     [17, 'output vault'],
     [18, 'observation'],
-  ]) {
+  ] as const) {
     if (instruction.accounts[index + f]?.role !== AccountRole.WRITABLE)
       throw new SwapExecutionError(`Jupiter V6 Raydium CLMM ${text} account role is invalid.`)
   }
@@ -459,7 +510,11 @@ async function validateJupiterV2RaydiumClmmRoute(instruction, request, built, de
   meta(instruction.accounts.length - 1, JUPITER_V6_PROGRAM, AccountRole.READONLY, 'trailing placeholder')
 }
 
-async function validateAssociatedTokenCreate(request, instruction, deriveAta) {
+async function validateAssociatedTokenCreate(
+  request: SwapRequest,
+  instruction: ProviderInstruction,
+  deriveAta: DeriveAta,
+) {
   const data = instruction.data
   if (!(data.length === 0 || (data.length === 1 && data[0] === 1))) {
     throw new SwapExecutionError('Swap setup contains an unsupported associated-token instruction.')
@@ -497,12 +552,12 @@ async function validateAssociatedTokenCreate(request, instruction, deriveAta) {
   return expected
 }
 
-function validateRoutePlan(built) {
+function validateRoutePlan(built: SwapBuild) {
   if (!Array.isArray(built.routePlan) || built.routePlan.length === 0 || built.routePlan.length > 32) {
     throw new SwapExecutionError('Swap route has an invalid DEX instruction count.')
   }
-  const labels = new Set()
-  const routeIds = new Set()
+  const labels = new Set<string>()
+  const routeIds = new Set<string>()
   let routeInput = 0n
   let routeOutput = 0n
   for (const leg of built.routePlan) {
@@ -559,7 +614,7 @@ function validateRoutePlan(built) {
     minimumOutput > netOutput ||
     built.fee?.bps !== FEE_BPS ||
     (FEE_BPS &&
-      (built.fee.mint !== built.feeAccountMint || ![built.inputMint, built.outputMint].includes(built.fee.mint)))
+      (built.fee.mint !== built.feeAccountMint || ![built.inputMint, built.outputMint].includes(built.fee.mint!)))
   ) {
     throw new SwapExecutionError('Swap route fee or net-output bounds do not match the authorized pair.')
   }
@@ -571,7 +626,11 @@ function validateRoutePlan(built) {
   return labels
 }
 
-export async function validateProviderSwapInstructions(request, built, { deriveAta = ataOf } = {}) {
+export async function validateProviderSwapInstructions(
+  request: SwapRequest,
+  built: SwapBuild,
+  { deriveAta = ataOf }: { deriveAta?: DeriveAta } = {},
+) {
   if (!Array.isArray(built?.instructions) || built.instructions.length === 0 || built.instructions.length > 80) {
     throw new SwapExecutionError('Swap provider returned an invalid instruction set.')
   }
@@ -649,11 +708,11 @@ export async function validateProviderSwapInstructions(request, built, { deriveA
   for (const instruction of compute) validateComputeBudgetInstruction(instruction, seenCompute)
   if (FEE_BPS)
     try {
-      address(built.feeAccount)
+      address(built.feeAccount!)
     } catch {
       throw new SwapExecutionError('Swap fee recipient is invalid.')
     }
-  const pairAtas = new Set()
+  const pairAtas = new Set<string>()
   const invokedPrograms = new Set([
     ...built.instructions.map((instruction) => String(instruction.programAddress)),
     ...routeProgramIds.map(String),
@@ -734,9 +793,19 @@ export async function validateProviderSwapInstructions(request, built, { deriveA
 
 // The provider picks the pool and reports its own output, so the result is bounded with an independent price: the
 // Kamino oracle prices of the market snapshot. Floats are fine for this ratio (amounts are far below 2^53).
-export function assertOracleFairOutput({ inputAmountBaseUnits, minimumOutputBaseUnits, input, output }) {
-  const paid = (Number(inputAmountBaseUnits) / 10 ** input.decimals) * input.price
-  const floor = (Number(minimumOutputBaseUnits) / 10 ** output.decimals) * output.price
+export function assertOracleFairOutput({
+  inputAmountBaseUnits,
+  minimumOutputBaseUnits,
+  input,
+  output,
+}: {
+  inputAmountBaseUnits: string
+  minimumOutputBaseUnits: string
+  input: { decimals: number; price?: number }
+  output: { decimals: number; price?: number }
+}) {
+  const paid = (Number(inputAmountBaseUnits) / 10 ** input.decimals) * input.price!
+  const floor = (Number(minimumOutputBaseUnits) / 10 ** output.decimals) * output.price!
   if (!(paid > 0) || !(floor > 0))
     throw new SwapExecutionError('Oracle prices are unavailable, so the swap price cannot be checked.')
   if (floor * 10_000 < paid * (10_000 - MAX_ORACLE_LOSS_BPS))
@@ -744,12 +813,18 @@ export function assertOracleFairOutput({ inputAmountBaseUnits, minimumOutputBase
 }
 
 function validateCompiledSwapMessage(
-  messageBytes,
-  request,
-  built,
-  resolvedLookupTables = built.addressesByLookupTableAddress ?? {},
+  messageBytes: Uint8Array,
+  request: SwapRequest,
+  built: SwapBuild,
+  resolvedLookupTables: Record<string, readonly string[]> = built.addressesByLookupTableAddress ?? {},
 ) {
-  let message
+  let message: ReturnType<ReturnType<typeof getCompiledTransactionMessageDecoder>['decode']> & {
+    addressTableLookups?: readonly {
+      lookupTableAddress: string
+      writableIndexes?: readonly number[]
+      readonlyIndexes?: readonly number[]
+    }[]
+  }
   try {
     message = getCompiledTransactionMessageDecoder().decode(messageBytes)
   } catch {
@@ -774,8 +849,8 @@ function validateCompiledSwapMessage(
       throw new SwapExecutionError('Compiled swap transaction contains an unapproved instruction program.')
     }
   }
-  const loadedWritable = []
-  const loadedReadonly = []
+  const loadedWritable: string[] = []
+  const loadedReadonly: string[] = []
   for (const lookup of message.addressTableLookups ?? []) {
     const table = String(lookup.lookupTableAddress)
     const addresses = resolvedLookupTables[table]
@@ -815,7 +890,7 @@ function validateCompiledSwapMessage(
     const expectedAccounts = expected.accounts.map((meta) => String(meta.address))
     if (
       program !== String(expected.programAddress) ||
-      Buffer.compare(Buffer.from(actual.data), Buffer.from(expected.data)) !== 0 ||
+      Buffer.compare(Buffer.from(actual.data as Uint8Array), Buffer.from(expected.data)) !== 0 ||
       accounts.length !== expectedAccounts.length ||
       accounts.some((account, accountIndex) => account !== expectedAccounts[accountIndex])
     ) {
@@ -829,10 +904,10 @@ function validateCompiledSwapMessage(
   }
 }
 
-function slotBigInt(value, label) {
+function slotBigInt(value: unknown, label: string) {
   try {
     if (typeof value === 'bigint' && value >= 0n) return value
-    if (Number.isSafeInteger(value) && value >= 0) return BigInt(value)
+    if (Number.isSafeInteger(value) && (value as number) >= 0) return BigInt(value as number)
     if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value)
   } catch {
     /* report one stable resolution error */
@@ -840,7 +915,23 @@ function slotBigInt(value, label) {
   throw new SwapExecutionError(`Lookup table ${label} is invalid.`)
 }
 
-export function validateLookupTableResolution(expectedAddresses, tableData, currentSlot) {
+type LookupTableData = {
+  addresses: readonly string[]
+  lastExtendedSlot?: bigint | number | string | null
+  deactivationSlot?: bigint | number | string | null
+  lastExtendedSlotStartIndex?: number | null
+}
+type LookupTableAccount = { exists?: boolean; data?: LookupTableData }
+type LookupTableResolver = (
+  tables: string[],
+  expected: Record<string, readonly string[]>,
+) => Promise<LookupTableAccount[]> | LookupTableAccount[]
+
+export function validateLookupTableResolution(
+  expectedAddresses: readonly string[],
+  tableData: LookupTableData,
+  currentSlot: bigint | number | string,
+) {
   if (!Array.isArray(expectedAddresses) || !Array.isArray(tableData?.addresses)) {
     throw new SwapExecutionError('Swap provider lookup table contents are invalid.')
   }
@@ -860,7 +951,7 @@ export function validateLookupTableResolution(expectedAddresses, tableData, curr
     throw new SwapExecutionError('Swap provider lookup table is inactive or its active-address range is unresolved.')
   }
   const activeCount = lastExtendedSlot === slot ? startIndex : tableData.addresses.length
-  const activeAddresses = tableData.addresses.slice(0, activeCount).map(String)
+  const activeAddresses = tableData.addresses.slice(0, activeCount).map(String) as Address[]
   if (
     activeAddresses.length !== expectedAddresses.length ||
     activeAddresses.some((item, index) => item !== String(expectedAddresses[index]))
@@ -872,11 +963,15 @@ export function validateLookupTableResolution(expectedAddresses, tableData, curr
   return activeAddresses
 }
 
-async function resolveLookupTables(built, rpcClient, resolver) {
+async function resolveLookupTables(
+  built: SwapBuild,
+  rpcClient: SolanaRpc,
+  resolver?: LookupTableResolver,
+): Promise<AddressesByLookupTableAddress> {
   const expected = built.addressesByLookupTableAddress ?? {}
   const tables = Object.keys(expected)
   if (!tables.length) return expected
-  let fetched, currentSlot
+  let fetched: LookupTableAccount[], currentSlot: bigint
   try {
     fetched =
       typeof resolver === 'function'
@@ -890,7 +985,7 @@ async function resolveLookupTables(built, rpcClient, resolver) {
   }
   if (!Array.isArray(fetched) || fetched.length !== tables.length)
     throw new SwapExecutionError('Swap provider lookup table resolution is incomplete.')
-  const resolved = {}
+  const resolved: Record<string, Address[]> = {}
   for (let index = 0; index < tables.length; index++) {
     const account = fetched[index]
     const table = tables[index]
@@ -902,14 +997,22 @@ async function resolveLookupTables(built, rpcClient, resolver) {
   return resolved
 }
 
-const rawLamports = (value) => {
+const rawLamports = (value: unknown) => {
   if (typeof value === 'bigint' && value >= 0n) return String(value)
   if (typeof value === 'string' && /^\d+$/.test(value)) return value
   return null
 }
 
 // Decimal strings, so lamport values never pass through floating point.
-export function swapCostDisclosure({ totalNetworkFeeLamports, priorityFeeLamports, accountRentLamports } = {}) {
+export function swapCostDisclosure({
+  totalNetworkFeeLamports,
+  priorityFeeLamports,
+  accountRentLamports,
+}: {
+  totalNetworkFeeLamports?: bigint | string | null
+  priorityFeeLamports?: bigint | string | null
+  accountRentLamports?: bigint | string | null
+} = {}) {
   const total = rawLamports(totalNetworkFeeLamports)
   const priority = rawLamports(priorityFeeLamports)
   const rent = rawLamports(accountRentLamports)
@@ -917,7 +1020,7 @@ export function swapCostDisclosure({ totalNetworkFeeLamports, priorityFeeLamport
     total != null && priority != null && BigInt(total) >= BigInt(priority)
       ? String(BigInt(total) - BigInt(priority))
       : null
-  const unavailable = []
+  const unavailable: string[] = []
   if (base == null) unavailable.push('network-fee')
   if (priority == null || (total != null && BigInt(priority) > BigInt(total))) unavailable.push('priority-fee')
   if (rent == null) unavailable.push('account-rent')
@@ -932,9 +1035,11 @@ export function swapCostDisclosure({ totalNetworkFeeLamports, priorityFeeLamport
   }
 }
 
-function priorityFeeLamports(instructions) {
-  let price = null
-  let limit = null
+// The parts of an instruction its costs depend on.
+type FeeInstruction = { programAddress: string; accounts?: { address: string }[]; data: Uint8Array }
+function priorityFeeLamports(instructions: FeeInstruction[]) {
+  let price: bigint | null = null
+  let limit: number | null = null
   for (const instruction of instructions) {
     if (String(instruction.programAddress) !== COMPUTE_BUDGET_PROGRAM_ADDRESS) continue
     const data = instruction.data
@@ -955,13 +1060,19 @@ function priorityFeeLamports(instructions) {
   return (product + 999_999n) / 1_000_000n
 }
 
-export async function estimateSwapCosts(built, compiled, rpcClient) {
-  let totalNetworkFeeLamports = null
-  let accountRentLamports = null
+export async function estimateSwapCosts(
+  built: { instructions: FeeInstruction[] },
+  compiled: { messageBytes: ReadonlyUint8Array },
+  rpcClient: SolanaRpc,
+) {
+  let totalNetworkFeeLamports: string | null = null
+  let accountRentLamports: string | null = null
   try {
     if (typeof rpcClient.getFeeForMessage === 'function') {
       const response = await rpcClient
-        .getFeeForMessage(Buffer.from(compiled.messageBytes).toString('base64'), { commitment: 'confirmed' })
+        .getFeeForMessage(Buffer.from(compiled.messageBytes).toString('base64') as TransactionMessageBytesBase64, {
+          commitment: 'confirmed',
+        })
         .send()
       if (response?.value != null) totalNetworkFeeLamports = String(response.value)
     }
@@ -981,8 +1092,10 @@ export async function estimateSwapCosts(built, compiled, rpcClient) {
     )
     try {
       if (standardTokenOnly && typeof rpcClient.getMinimumBalanceForRentExemption === 'function') {
-        const response = await rpcClient.getMinimumBalanceForRentExemption(165, { commitment: 'confirmed' }).send()
-        const rent = response?.value ?? response
+        const response = await rpcClient
+          .getMinimumBalanceForRentExemption(165 as unknown as bigint, { commitment: 'confirmed' })
+          .send()
+        const rent = (response as any)?.value ?? response
         if (rent != null) accountRentLamports = String(BigInt(String(rent)) * BigInt(ataCreations.length))
       }
     } catch {
@@ -996,7 +1109,9 @@ export async function estimateSwapCosts(built, compiled, rpcClient) {
   })
 }
 
-function tokenAccountDetails(account) {
+function tokenAccountDetails(
+  account: { exists?: boolean; programAddress?: string; data?: Uint8Array } | null | undefined,
+) {
   if (
     !account?.exists ||
     !TOKEN_PROGRAMS.has(String(account.programAddress)) ||
@@ -1012,7 +1127,16 @@ function tokenAccountDetails(account) {
   }
 }
 
-export async function compileSwapTransaction({ request, built, rpcClient = rpc, lookupTableResolver } = {}) {
+type CompileInput = {
+  request: SwapRequest
+  built: SwapBuild
+  rpcClient?: SolanaRpc | null
+  lookupTableResolver?: LookupTableResolver
+}
+type CompiledSwap = Awaited<ReturnType<typeof compileSwapTransaction>>
+export async function compileSwapTransaction(
+  { request, built, rpcClient = rpc, lookupTableResolver }: CompileInput = {} as CompileInput,
+) {
   if (!rpcClient) throw new SwapExecutionError('Solana RPC is unavailable.')
   const { context, value: blockhash } = await rpcClient.getLatestBlockhash({ commitment: 'confirmed' }).send()
   const addressesByLookupTableAddress = await resolveLookupTables(built, rpcClient, lookupTableResolver)
@@ -1046,12 +1170,20 @@ export async function compileSwapTransaction({ request, built, rpcClient = rpc, 
   }
 }
 
-export async function simulateSwapTransaction({ request, built, compiled, rpcClient = rpc } = {}) {
+type SimulateInput = {
+  request: SwapRequest
+  built: SwapBuild
+  compiled: Pick<CompiledSwap, 'tx'>
+  rpcClient?: SolanaRpc | null
+}
+export async function simulateSwapTransaction(
+  { request, built, compiled, rpcClient = rpc }: SimulateInput = {} as SimulateInput,
+) {
   if (!rpcClient) throw new SwapExecutionError('Solana RPC is unavailable.')
   const owner = address(request.wallet)
   const inputAta = await ataOf(owner, address(request.inputMint), tokenProgramOf(request.inputMint))
   const outputAta = await ataOf(owner, address(request.outputMint), tokenProgramOf(request.outputMint))
-  const feeAta = FEE_BPS ? address(built.feeAccount) : null
+  const feeAta = FEE_BPS ? address(built.feeAccount!) : null
   const writableRouteAccounts = built.instructions.flatMap((instruction) =>
     instruction.accounts
       .filter((meta) => meta.role === AccountRole.WRITABLE || meta.role === AccountRole.WRITABLE_SIGNER)
@@ -1061,7 +1193,7 @@ export async function simulateSwapTransaction({ request, built, compiled, rpcCli
     ...new Set([inputAta, outputAta, ...(feeAta ? [feeAta] : []), ...writableRouteAccounts].map(String)),
   ].map(address)
   const before = await fetchEncodedAccounts(rpcClient, accounts, { commitment: 'confirmed' })
-  const tracked = new Map()
+  const tracked = new Map<string, { mint: string; owner: string; amount: bigint }>()
   for (let index = 0; index < accounts.length; index++) {
     const account = before[index]
     const details = tokenAccountDetails(account)
@@ -1092,7 +1224,7 @@ export async function simulateSwapTransaction({ request, built, compiled, rpcCli
       sigVerify: false,
       commitment: 'confirmed',
       replaceRecentBlockhash: true,
-      accounts: { addresses: simulationAccounts.map(String), encoding: 'base64' },
+      accounts: { addresses: simulationAccounts.map(String) as Address[], encoding: 'base64' },
     })
     .send()
   const simulation = response?.value
@@ -1116,20 +1248,20 @@ export async function simulateSwapTransaction({ request, built, compiled, rpcCli
         }
       : null,
   )
-  const balanceAfter = (accountInfo) => tokenAccountDetails(accountInfo)?.amount ?? 0n
+  const balanceAfter = (accountInfo: (typeof after)[number]) => tokenAccountDetails(accountInfo)?.amount ?? 0n
   // No fee account: its delta reads 0 (index -1 finds no account).
   const beforeRaw = [String(inputAta), String(outputAta), String(feeAta)].map((key) => tracked.get(key)?.amount ?? 0n)
   const afterRaw = [String(inputAta), String(outputAta), String(feeAta)].map((key) => {
     const index = trackedAddresses.findIndex((item) => String(item) === key)
     return index < 0 ? 0n : balanceAfter(after[index])
   })
-  const additionalTokenDeltas = []
+  const additionalTokenDeltas: SimulatedSwap['additionalTokenDeltas'] = []
   for (const [index, key] of trackedAddresses.entries()) {
     const accountAddress = String(key)
     if ([String(inputAta), String(outputAta), String(feeAta)].includes(accountAddress)) continue
     additionalTokenDeltas.push({
-      mint: tracked.get(accountAddress).mint,
-      deltaBaseUnits: String(balanceAfter(after[index]) - tracked.get(accountAddress).amount),
+      mint: tracked.get(accountAddress)!.mint,
+      deltaBaseUnits: String(balanceAfter(after[index]) - tracked.get(accountAddress)!.amount),
     })
   }
   return {
@@ -1141,21 +1273,32 @@ export async function simulateSwapTransaction({ request, built, compiled, rpcCli
   }
 }
 
+type ServiceDependencies = {
+  readiness: (request: SwapRequest) => Promise<{ executionEnabled: boolean; unavailableReasons?: Reason[] }>
+  buildRoute: (request: SwapRequest) => Promise<SwapBuild>
+  compile: (input: CompileInput) => Promise<CompiledSwap>
+  simulate: (input: SimulateInput) => Promise<SimulatedSwap>
+  intentStore: IntentStore
+  onBuild?: (wallet: string, intent: Intent) => void
+  now?: () => number
+}
 // Refuses before any provider work unless every release gate is open.
-export function createSwapExecutionService({
-  readiness,
-  buildRoute,
-  compile,
-  simulate,
-  intentStore,
-  onBuild = () => {},
-  now = Date.now,
-} = {}) {
+export function createSwapExecutionService(
+  {
+    readiness,
+    buildRoute,
+    compile,
+    simulate,
+    intentStore,
+    onBuild = () => {},
+    now = Date.now,
+  }: ServiceDependencies = {} as ServiceDependencies,
+) {
   if (typeof readiness !== 'function' || !intentStore) {
     throw new TypeError('Swap execution service dependencies are required.')
   }
   return {
-    async build(body) {
+    async build(body: unknown) {
       const request = parseSwapQuoteRequest(body)
       const gate = await readiness(request)
       if (gate?.executionEnabled !== true) {
@@ -1254,21 +1397,29 @@ export function createSwapExecutionService({
   }
 }
 
-export function createAuthorizedSwapSender({ intentStore, send, authorize = async () => true } = {}) {
+type SignedSwap = { tx: string; wallet: string; intentId: string }
+type SenderDependencies<Sent> = {
+  intentStore: IntentStore
+  send: (input: { tx: string; wallet: string; intent: Intent }) => Promise<Sent>
+  authorize?: (intent: Intent) => Promise<boolean>
+}
+export function createAuthorizedSwapSender<Sent>(
+  { intentStore, send, authorize = async () => true }: SenderDependencies<Sent> = {} as SenderDependencies<Sent>,
+) {
   if (!intentStore || typeof send !== 'function' || typeof authorize !== 'function')
     throw new TypeError('Authorized swap sender dependencies are required.')
-  return async function sendAuthorizedSwap({ tx, wallet, intentId } = {}) {
+  return async function sendAuthorizedSwap({ tx, wallet, intentId }: SignedSwap = {} as SignedSwap) {
     if (typeof tx !== 'string' || tx.length > 100_000 || typeof wallet !== 'string' || typeof intentId !== 'string') {
       throw new SwapExecutionError('Invalid signed swap request.')
     }
-    let messageBytes
+    let messageBytes: ReadonlyUint8Array
     try {
       const decoded = getTransactionDecoder().decode(Uint8Array.from(Buffer.from(tx, 'base64')))
       messageBytes = decoded.messageBytes
     } catch {
       throw new SwapExecutionError('Invalid signed swap transaction.')
     }
-    let intent
+    let intent: Intent
     try {
       intent = intentStore.assertAndConsume(intentId, wallet, messageBytes)
     } catch (error) {

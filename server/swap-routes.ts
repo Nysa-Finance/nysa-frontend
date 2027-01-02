@@ -1,19 +1,27 @@
-// @ts-nocheck
 import { isAddress } from '@solana/kit'
-import { LIVE, TOKENS, swapTokens } from '../shared/config.ts'
-import { buildSwap, configuredFeeAccountForMint, FEE_BPS } from './swap.ts'
+import { LIVE, TOKENS, swapTokens, type Market } from '../shared/config.ts'
+import { buildSwap, configuredFeeAccountForMint, FEE_BPS, type SwapBuild } from './swap.ts'
 
 export const SWAP_QUOTE_MAX_AGE_MS = 15_000
 const U64_MAX = (1n << 64n) - 1n
 
 export class SwapRouteError extends Error {}
 
-const positiveBaseUnits = (value) =>
+export type SwapRequest = {
+  wallet: string
+  inputMint: string
+  outputMint: string
+  amountBaseUnits: string
+  slippageBps: number
+}
+export type Reason = { code: string; message: string; programId?: string | null; routeLabel?: string }
+
+const positiveBaseUnits = (value: unknown) =>
   typeof value === 'string' && /^\d+$/.test(value) && BigInt(value) > 0n && BigInt(value) <= U64_MAX
-const marketIsActive = (market) =>
+const marketIsActive = (market?: (Market & { visible?: boolean }) | null) =>
   !!market && market.visible !== false && LIVE.some((candidate) => candidate.id === market.id)
 
-export function parseSwapQuoteRequest(body) {
+export function parseSwapQuoteRequest(body: any): SwapRequest {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new SwapRouteError('Invalid swap quote request.')
   if (typeof body.wallet !== 'string' || !isAddress(body.wallet)) throw new SwapRouteError('Invalid wallet address.')
   const pair = LIVE.some((market) =>
@@ -38,13 +46,13 @@ export function parseSwapQuoteRequest(body) {
 }
 
 // either direction; the first market when no pair is given
-export function marketForPair(inputMint, outputMint) {
+export function marketForPair(inputMint?: string, outputMint?: string) {
   if (!inputMint && !outputMint) return LIVE[0]
   return (
     LIVE.find((m) =>
       m.pairs.some(({ collateral, liability }) => {
         const mints = [TOKENS[collateral].mint, TOKENS[liability].mint]
-        return mints.includes(inputMint) && mints.includes(outputMint) && inputMint !== outputMint
+        return mints.includes(inputMint!) && mints.includes(outputMint!) && inputMint !== outputMint
       }),
     ) ?? null
   )
@@ -57,13 +65,23 @@ export function swapPairAvailability({
   inputMint,
   outputMint,
   now = Date.now(),
+}: {
+  market?: Market | null
+  vaults?: Record<
+    string,
+    { allocations?: { market: string; reserve: string; collateral?: string[]; invested: number }[] }
+  > | null
+  snapshotUpdatedAt?: number
+  inputMint?: string
+  outputMint?: string
+  now?: number
 } = {}) {
-  const reasons = []
+  const reasons: Reason[] = []
   const active = marketIsActive(market)
   if (!active) reasons.push({ code: 'market-inactive', message: 'The Nysa market is not active.' })
   const pair = market?.pairs?.find(({ collateral, liability }) => {
     const mints = [TOKENS[collateral]?.mint, TOKENS[liability]?.mint]
-    return mints.includes(inputMint) && mints.includes(outputMint) && inputMint !== outputMint
+    return mints.includes(inputMint!) && mints.includes(outputMint!) && inputMint !== outputMint
   })
   if (!pair)
     reasons.push({
@@ -76,8 +94,8 @@ export function swapPairAvailability({
     const allocated = Object.values(vaults ?? {}).some((vault) =>
       (vault?.allocations ?? []).some(
         (allocation) =>
-          allocation.market === market.kaminoMarket &&
-          allocation.reserve === market.reserves?.[liability.token_id] &&
+          allocation.market === market!.kaminoMarket &&
+          allocation.reserve === market!.reserves?.[liability.token_id] &&
           (allocation.collateral ?? []).includes(collateral.token_id) &&
           Number.isFinite(allocation.invested) &&
           allocation.invested > 0,
@@ -101,7 +119,7 @@ export function swapPairAvailability({
   return { available: reasons.length === 0, reasons }
 }
 
-function publicRoutePlan(routePlan) {
+function publicRoutePlan(routePlan: SwapBuild['routePlan']) {
   if (!Array.isArray(routePlan)) return []
   return routePlan.slice(0, 32).map((leg) => ({
     label: typeof leg?.swapInfo?.label === 'string' ? leg.swapInfo.label : 'Unknown route',
@@ -109,13 +127,13 @@ function publicRoutePlan(routePlan) {
     outputMint: typeof leg?.swapInfo?.outputMint === 'string' ? leg.swapInfo.outputMint : null,
     inputAmountBaseUnits: typeof leg?.swapInfo?.inAmount === 'string' ? leg.swapInfo.inAmount : null,
     outputAmountBaseUnits: typeof leg?.swapInfo?.outAmount === 'string' ? leg.swapInfo.outAmount : null,
-    percent: Number.isFinite(leg?.percent) ? leg.percent : null,
+    percent: Number.isFinite(leg?.percent) ? leg.percent! : null,
     bps: Number.isFinite(leg?.bps) ? leg.bps : null,
   }))
 }
 
 // Quote facts only: provider instructions, lookup tables and unsigned transactions stay server-side.
-export function publicSwapQuote(built, { now = Date.now } = {}) {
+export function publicSwapQuote(built: SwapBuild, { now = Date.now }: { now?: () => number } = {}) {
   if (!built || typeof built !== 'object' || !Number.isFinite(built.quoteAt))
     throw new SwapRouteError('Swap provider returned an invalid quote.')
   const currentTime = now()
@@ -184,8 +202,18 @@ export function publicSwapQuote(built, { now = Date.now } = {}) {
 }
 
 export async function createPublicSwapQuote(
-  body,
-  { buildSwapFn = buildSwap, feeAccountResolver = configuredFeeAccountForMint, now = Date.now, signal } = {},
+  body: unknown,
+  {
+    buildSwapFn = buildSwap,
+    feeAccountResolver = configuredFeeAccountForMint,
+    now = Date.now,
+    signal,
+  }: {
+    buildSwapFn?: typeof buildSwap
+    feeAccountResolver?: typeof configuredFeeAccountForMint
+    now?: () => number
+    signal?: AbortSignal
+  } = {},
 ) {
   const request = parseSwapQuoteRequest(body)
   const feeAccount = feeAccountResolver(request.outputMint)
@@ -213,8 +241,14 @@ export function swapReadiness({
   walletEnabled = true,
   marketDataAvailable = false,
   marketAvailabilityReasons = [],
+}: {
+  providerConfigured?: boolean
+  feeAccountsConfigured?: boolean
+  walletEnabled?: boolean
+  marketDataAvailable?: boolean
+  marketAvailabilityReasons?: Reason[]
 } = {}) {
-  const unavailableReasons = [
+  const unavailableReasons: Reason[] = [
     ...(!providerConfigured
       ? [{ code: 'provider-unconfigured', message: 'Production swap-provider configuration is missing.' }]
       : []),

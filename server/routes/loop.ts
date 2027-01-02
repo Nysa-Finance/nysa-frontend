@@ -68,7 +68,7 @@ export const LOOP_WALLETS = new Set(
 )
 export const loopOn = LOOP_ENABLED || LOOP_WALLETS.size > 0
 // A betaOnly loop (config.ts) stays with LOOP_WALLETS even once loops are released to everyone.
-export const loopOpenTo = (wallet, marketId) =>
+export const loopOpenTo = (wallet?: string | null, marketId?: string) =>
   (LOOP_ENABLED && !loopByMarket(marketId)?.betaOnly) || LOOP_WALLETS.has(wallet)
 const LOOP_NOT_ENABLED = { error: 'Loop is not available for this wallet yet.' }
 // A loop runs under the private-beta approval (LOOP_WALLETS stand in for the risk owner and the fork-verified gates)

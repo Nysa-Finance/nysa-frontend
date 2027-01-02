@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Token swaps through Jupiter: readiness, quote, build (simulated, oracle-bounded) and relay of the signed transaction.
 import { isAddress } from '@solana/kit'
 import { getSnapshot } from '../market.ts'
@@ -36,7 +35,7 @@ import {
   localIntentAuthorized,
   verifyLocalForkRoute,
 } from '../execution-mode.ts'
-import { blocked, jsonBody, limited, send } from '../http.ts'
+import { blocked, jsonBody, limited, send, type Route } from '../http.ts'
 import { LOOP_WALLETS, loopOpenTo } from './loop.ts'
 
 // Swap stays off without the Jupiter key and fee accounts; SWAP_WALLETS limits it to those wallets (mainnet beta).
@@ -46,10 +45,10 @@ const SWAP_WALLETS = new Set(
     .map((a) => a.trim())
     .filter(Boolean),
 )
-const swapOpenTo = (wallet) => SWAP_WALLETS.size === 0 || SWAP_WALLETS.has(wallet)
+const swapOpenTo = (wallet?: string) => SWAP_WALLETS.size === 0 || SWAP_WALLETS.has(wallet!)
 const SWAP_NOT_ENABLED = { error: 'Swap is not available for this wallet yet.' }
 
-export function currentSwapReadiness(request = {}) {
+export function currentSwapReadiness(request: { wallet?: string; inputMint?: string; outputMint?: string } = {}) {
   const snapshot = getSnapshot()
   const market = marketForPair(request.inputMint, request.outputMint)
   const pair = market?.pairs[0]
@@ -101,8 +100,8 @@ const swapExecution = createSwapExecutionService({
     })
     // Independent price bound: Jupiter chooses the pool, so the result must agree with the Kamino oracle prices.
     const reserves = Object.values(getSnapshot()?.reserves ?? {})
-    const side = (mint) => {
-      const token = Object.values(TOKENS).find((t) => t.mint === mint)
+    const side = (mint: string) => {
+      const token = Object.values(TOKENS).find((t) => t.mint === mint)!
       return { decimals: token.decimals, price: reserves.find((r) => r[token.token_id])?.[token.token_id].price }
     }
     assertOracleFairOutput({
@@ -138,21 +137,21 @@ const sendAuthorizedSwap = createAuthorizedSwapSender({
   send: ({ tx, wallet, intent }) => sendSigned({ tx, wallet, approvedProgramIds: intent.metadata?.programIds ?? [] }),
 })
 
-const tokenName = (mint) => Object.values(TOKENS).find((t) => t.mint === mint)?.name ?? mint
+const tokenName = (mint: string) => Object.values(TOKENS).find((t) => t.mint === mint)?.name ?? mint
 
-export const swapRoutes = [
+export const swapRoutes: Route[] = [
   [
     'GET',
     /^\/api\/swap-readiness$/,
     (req, res) => {
-      const wallet = new URL(req.url, 'http://localhost').searchParams.get('wallet')
+      const wallet = new URL(req.url!, 'http://localhost').searchParams.get('wallet')
       if (wallet && !isAddress(wallet)) return send(res, 400, { error: 'Invalid wallet address' })
       const { readiness, availability, visible } = currentSwapReadiness({ wallet: wallet ?? undefined })
       return send(res, 200, {
         ...readiness,
         visible,
         loopVisible: loopOpenTo(wallet),
-        loopBeta: LOOP_WALLETS.has(wallet),
+        loopBeta: LOOP_WALLETS.has(wallet!),
         feeBps: FEE_BPS,
         marketAvailability: availability,
         executionMode: executionMode,

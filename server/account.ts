@@ -114,7 +114,7 @@ export async function ataOf(owner, mint, tokenProgram) {
   return ata
 }
 
-export const TOKEN_PROGRAMS = new Set([TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM_ADDRESS])
+export const TOKEN_PROGRAMS: ReadonlySet<string> = new Set([TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM_ADDRESS])
 
 // The balance of a token account (Token-2022 shares the layout); 0n when the account is missing.
 export const tokenAccountAmount = (data) => (data?.length >= 165 ? getTokenDecoder().decode(data).amount : 0n)

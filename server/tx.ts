@@ -59,6 +59,7 @@ import { relaySignedTransaction } from './send-safety.ts'
 import { obligationPair } from './positions.ts'
 import { chainError } from './errors.ts'
 import { txErrors } from './tx-errors.ts'
+import type { IntentStore } from './tx-intent.ts'
 
 const require = createRequire(import.meta.url)
 const { decodeUserState } = require('@kamino-finance/farms-sdk')
@@ -662,6 +663,13 @@ export async function sendSigned({
   intentStore,
   intentId,
   requireIntent = false,
+}: {
+  tx: string
+  wallet: string
+  approvedProgramIds?: string[]
+  intentStore?: IntentStore
+  intentId?: string
+  requireIntent?: boolean
 }) {
   return relaySignedTransaction({
     tx,
