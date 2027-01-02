@@ -442,11 +442,68 @@ assert.equal(
   true,
   'close route composition clears pinned open pricing and reseals quotes',
 )
+// The 24,279 USDY loop that couldn't close on 1 January 2027: 45,107 USDY in the market, but it needed about 46,000.
+const closeFlash = (over = {}) =>
+  loop.closeFlashBorrowType({
+    deposited: new Decimal(24_279),
+    borrowed: new Decimal(24_978),
+    priceCollToDebt: new Decimal('1.1574'),
+    collateralAvailable: new Decimal(45_107),
+    debtAvailable: new Decimal(27_692),
+    collateralName: 'USDY',
+    debtName: 'USDC',
+    ...over,
+  })
+assert.equal(
+  closeFlash(),
+  'debt',
+  'borrows the debt when the collateral reserve cannot hold the loan and the withdrawal',
+)
+assert.equal(closeFlash({ collateralAvailable: new Decimal(50_000) }), 'coll', 'borrows the collateral when it fits')
+assert.equal(
+  closeFlash({ collateralAvailable: new Decimal(50_000), debtAvailable: new Decimal(0) }),
+  'coll',
+  'a fully lent debt reserve does not stop a close that fits in the collateral',
+)
+assert.equal(
+  closeFlash({ collateralAvailable: new Decimal(45_900), debtAvailable: new Decimal(0) }),
+  'coll',
+  'a borderline close is left to the simulation instead of being refused',
+)
+assert.equal(
+  closeFlash({ collateralAvailable: new Decimal('24278.999999') }),
+  'debt',
+  'rounding never refuses the last loop',
+)
+assert.throws(
+  () => closeFlash({ debtAvailable: new Decimal('20000.5') }),
+  /lends 24,978 USDC for a moment, and this market has only 20,000.5 USDC available right now/,
+)
+assert.throws(
+  () => closeFlash({ collateralAvailable: new Decimal(20_000) }),
+  /returns 24,279 USDY, and this market has only 20,000 USDY available right now/,
+)
 const appClosePosition = {
   wallet,
   market: { id: 'sol-usdy-usdc' },
   obligation: { address: appObligationAddress, type: 'multiply' },
 }
+// The reserve holds only this position's 100 USDY: no room to lend any, so the close borrows USDC by itself.
+appCollateral.getLiquidityAvailableAmount = () => new Decimal(100_000_000)
+appLiability.getLiquidityAvailableAmount = () => new Decimal(1_000_000_000)
+await loop.buildLoopCloseApplication({
+  readObligation: viaMarket,
+  wallet,
+  refreshMarket: async () => {},
+  contextReader: appContext,
+  callbacks: {},
+  position: appClosePosition,
+  applicationBuilder: async ({ sdkInputs }) => {
+    appCloseSdkInputs = sdkInputs
+    return { atomic: true, instructions: [appInstruction], lookupTables: [], feeEvents: [], simulationAccounts: [] }
+  },
+})
+assert.equal(appCloseSdkInputs.flashBorrowType, 'debt', 'the close picks the flash loan from what the market holds')
 const extraReserve = address('Sysvar1nstructions1111111111111111111111111')
 appMarket.getObligationByWallet = async () => ({
   ...appObligation,
