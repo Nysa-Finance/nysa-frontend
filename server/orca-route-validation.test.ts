@@ -117,6 +117,40 @@ await assert.doesNotReject(
   'pool A-to-B direction passes when mint A is the input',
 )
 
+// As Jupiter builds it since January 2027: spare tick arrays, declared in the data and appended to the accounts.
+async function withSupplementalTickArrays({
+  count = 3,
+  type = 6,
+  slices = 1,
+  accounts = count,
+  role = AccountRole.WRITABLE,
+} = {}) {
+  const ctx = await makeFixture()
+  const { instruction } = ctx
+  const info = [1, slices, 0, 0, 0, type, count] // Some, one slice (u32), its type and length
+  instruction.data = Uint8Array.from([...instruction.data.slice(0, 36), ...info, ...instruction.data.slice(37)])
+  for (let i = 0; i < accounts; i++) instruction.accounts.push({ address: address(pool), role })
+  return ctx
+}
+for (const count of [1, 2, 3])
+  await assert.doesNotReject(validate(await withSupplementalTickArrays({ count })), `${count} spare tick arrays pass`)
+for (const [label, options] of [
+  ['more than Orca takes', { count: 4 }],
+  ['none in the list', { count: 0 }],
+  ['another kind of account', { type: 0 }],
+  ['two lists', { slices: 2 }],
+  ['one account fewer than declared', { accounts: 2 }],
+  ['one account more than declared', { accounts: 4 }],
+  ['a read-only account', { role: AccountRole.READONLY }],
+  ['a signer', { role: AccountRole.WRITABLE_SIGNER }],
+]) {
+  await assert.rejects(
+    validate(await withSupplementalTickArrays(options)),
+    /WhirlpoolSwapV2|signer/,
+    `supplemental tick arrays: ${label}`,
+  )
+}
+
 const firstSwap = await makeFixture()
 const outputAtaCreate = ataCreateInstruction({ ownerAta: firstSwap.outputAta, mint: outputMint })
 firstSwap.built.setupInstructions = [outputAtaCreate]

@@ -1,27 +1,39 @@
-// @ts-nocheck
 // Run once by hand: `docker compose exec app node server/snapshot.ts`.
 import { pathToFileURL } from 'node:url'
-import { getCurrentLedgerInstant } from '@kamino-finance/klend-sdk'
-import { address } from '@solana/kit'
-import { MARKETS, VAULTS, tokensOf } from '../shared/config.ts'
+import { getCurrentLedgerInstant, type KaminoMarket, type LedgerInstant } from '@kamino-finance/klend-sdk'
+import { address, type Address, type Signature } from '@solana/kit'
+import { MARKETS, VAULTS, tokensOf, type Market, type Vault } from '../shared/config.ts'
 import { parsePoints, snapshotPoints, pointsCsv } from '../shared/points.ts'
 import { rpc } from './rpc.ts'
 import { loadMarket } from './market.ts'
 import { readVault } from './vault.ts'
 import { vaultShares } from './account.ts'
-import { freshIndex } from './updates.ts'
+import { freshIndex, type MarketIndex } from './updates.ts'
 import { indexedPositionSummary } from './positions.ts'
 import { read, write, POINTS, HISTORY } from './storage.ts'
 
 const HALF_DAY = 12 * 3600
 
+// Two points a day for a reserve or a vault. Vaults record only ts, rate and supplyApy.
+type Point = {
+  ts: number
+  rate: number
+  supplyApy: number
+  borrowApy?: number
+  utilization?: number
+  price?: number
+}
+type Series = { inception: number | null; points: Point[] }
+type History = { tokens: Record<string, Series>; vaults?: Record<string, Series> }
+
 // Only needed once per reserve.
-async function firstTxTime(addr) {
-  let before, oldest
+async function firstTxTime(addr: Address) {
+  let before: Signature | undefined
+  let oldest: { signature: Signature; blockTime: bigint | null } | undefined
   for (;;) {
-    const sigs = await rpc.getSignaturesForAddress(addr, { limit: 1000, before }).send()
+    const sigs = await rpc!.getSignaturesForAddress(addr, { limit: 1000, before }).send()
     if (!sigs.length) break
-    oldest = sigs.at(-1)
+    oldest = sigs.at(-1)!
     before = oldest.signature
     if (sigs.length < 1000) break
   }
@@ -29,24 +41,24 @@ async function firstTxTime(addr) {
 }
 
 export async function readMarkets(
-  history,
+  history: History,
   {
     indexReader = freshIndex,
-    ledgerReader = () => getCurrentLedgerInstant(rpc),
+    ledgerReader = () => getCurrentLedgerInstant(rpc!),
     markets: configuredMarkets = MARKETS, // loop-only markets too: their collateral's price history is the loop's yield
     vaults: configuredVaults = VAULTS,
-    marketLoader = (marketConfig) => loadMarket(rpc, marketConfig),
+    marketLoader = (marketConfig: Market) => loadMarket(rpc!, marketConfig),
     firstTxTimeReader = firstTxTime,
     vaultDayReader = readVaultDay,
     summarize = indexedPositionSummary,
   } = {},
 ) {
-  const balances = new Map()
+  const balances = new Map<string, number>()
   const index = await indexReader()
   const now = await ledgerReader()
   const ts = Number(now.blockTime)
-  const due = (h) => !h.points.length || Math.floor(ts / HALF_DAY) > Math.floor(h.points.at(-1).ts / HALF_DAY)
-  const markets = new Map()
+  const due = (h: Series) => !h.points.length || Math.floor(ts / HALF_DAY) > Math.floor(h.points.at(-1)!.ts / HALF_DAY)
+  const markets = new Map<string, KaminoMarket>()
   for (const m of configuredMarkets) {
     const market = await marketLoader(m)
     markets.set(m.kaminoMarket, market)
@@ -86,7 +98,16 @@ export async function readMarkets(
   return balances
 }
 
-async function readVaultDay(v, markets, now, ts, index, history, balances, due) {
+async function readVaultDay(
+  v: Vault,
+  markets: Map<string, KaminoMarket>,
+  now: LedgerInstant,
+  ts: number,
+  index: MarketIndex,
+  history: History,
+  balances: Map<string, number>,
+  due: (h: Series) => boolean,
+) {
   const { live, view } = await readVault(v, markets, now)
   const h = ((history.vaults ??= {})[v.id] ??= { inception: Number(live.state.creationTimestamp), points: [] })
   if (due(h)) h.points.push({ ts, rate: Number(live.perShare.toString()), supplyApy: view.apy })

@@ -184,6 +184,22 @@ function routeStepMints(routePlan, request) {
   }))
 }
 
+// WhirlpoolSwapV2's optional list of extra accounts. The only kind admitted is supplemental tick arrays: up to three more
+// of the pool's own, which Orca falls back on when the price moves. Returns how many follow the fixed accounts.
+const SUPPLEMENTAL_TICK_ARRAYS = 6 // Orca's AccountsType
+const MAX_SUPPLEMENTAL_TICK_ARRAYS = 3
+function readSupplementalTickArrays(data, cursor) {
+  const unsupported = () =>
+    new SwapExecutionError('Jupiter V6 route_v2 contains unsupported WhirlpoolSwapV2 account metadata.')
+  const present = readRoute(data, cursor, 1, 'WhirlpoolSwapV2 remaining-account option')
+  if (present === 0) return 0
+  if (present !== 1 || readRoute(data, cursor, 4, 'WhirlpoolSwapV2 remaining-account slices') !== 1) throw unsupported()
+  const type = readRoute(data, cursor, 1, 'WhirlpoolSwapV2 remaining-account type')
+  const count = readRoute(data, cursor, 1, 'WhirlpoolSwapV2 remaining-account count')
+  if (type !== SUPPLEMENTAL_TICK_ARRAYS || count < 1 || count > MAX_SUPPLEMENTAL_TICK_ARRAYS) throw unsupported()
+  return count
+}
+
 function readV2RoutePlan(data, cursor, built, request) {
   const count = readRoute(data, cursor, 4, 'V2 route-plan length')
   if (count < 1 || count > 32 || count !== built.routePlan.length) {
@@ -194,18 +210,17 @@ function readV2RoutePlan(data, cursor, built, request) {
   const routeSteps = []
   for (let index = 0; index < count; index++) {
     const variant = readRoute(data, cursor, 1, 'V2 DEX variant')
-    // Only WhirlpoolSwapV2 (47, with its direction and no remaining-account metadata) and Raydium CLMM (26, no args).
+    // Only WhirlpoolSwapV2 (47, with its direction and any supplemental tick arrays) and Raydium CLMM (26, no args).
     const label = built.routePlan[index]?.swapInfo?.label
     if (!(variant === 47 && label === 'Whirlpool') && !(variant === 26 && label === 'Raydium CLMM')) {
       throw new SwapExecutionError('Jupiter V6 route_v2 contains an unsupported DEX variant.')
     }
     let direction = null
+    let supplementalTickArrays = 0
     if (variant === 47) {
       direction = readRoute(data, cursor, 1, 'WhirlpoolSwapV2 direction')
-      const hasRemainingAccountsInfo = readRoute(data, cursor, 1, 'WhirlpoolSwapV2 remaining-account option')
-      if (direction > 1 || hasRemainingAccountsInfo !== 0) {
-        throw new SwapExecutionError('Jupiter V6 route_v2 contains unsupported WhirlpoolSwapV2 account metadata.')
-      }
+      if (direction > 1) throw new SwapExecutionError('Jupiter V6 route_v2 has an invalid WhirlpoolSwapV2 direction.')
+      supplementalTickArrays = readSupplementalTickArrays(data, cursor)
     }
     const bps = readRoute(data, cursor, 2, 'V2 route allocation')
     const inputIndex = readRoute(data, cursor, 1, 'V2 route input index')
@@ -220,7 +235,7 @@ function readV2RoutePlan(data, cursor, built, request) {
     ) {
       throw new SwapExecutionError('Jupiter V6 route_v2 step does not match provider route mints and allocation.')
     }
-    routeSteps.push({ variant, aToB: direction === 1, bps, inputIndex, outputIndex })
+    routeSteps.push({ variant, aToB: direction === 1, supplementalTickArrays, bps, inputIndex, outputIndex })
     totalBps += bps
   }
   if (totalBps !== 10_000)
@@ -288,7 +303,7 @@ export function decodeJupiterV6RouteInstruction(instruction, request, built) {
 const JUPITER_V6_DESTINATION_TOKEN_ACCOUNT_PLACEHOLDER = JUPITER_V6_PROGRAM
 const SPL_MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
 // The captured Jupiter route has ten common metas (its optional destination slot included), the platform fee account
-// when Nysa takes a fee, then the Orca program and WhirlpoolSwapV2's 15 accounts.
+// when Nysa takes a fee, then the Orca program and WhirlpoolSwapV2's 15 accounts. Supplemental tick arrays follow.
 const ORCA_ROUTE_V2_ACCOUNT_COUNT = 26
 
 function routeMeta(instruction, index, expectedAddress, expectedRole, label) {
@@ -313,9 +328,11 @@ async function validateJupiterV2WhirlpoolRoute(instruction, request, built, deri
     throw new SwapExecutionError('Jupiter V6 WhirlpoolSwapV2 requires one direct exact-input route_v2 step.')
   }
   const f = FEE_BPS ? 1 : 0 // the fee account slot shifts every later account by one
-  if (instruction.accounts.length !== ORCA_ROUTE_V2_ACCOUNT_COUNT + f) {
+  const fixedAccounts = ORCA_ROUTE_V2_ACCOUNT_COUNT + f
+  const expectedAccounts = fixedAccounts + decoded.routeSteps[0].supplementalTickArrays
+  if (instruction.accounts.length !== expectedAccounts) {
     throw new SwapExecutionError(
-      `Jupiter V6 WhirlpoolSwapV2 route_v2 must contain exactly ${ORCA_ROUTE_V2_ACCOUNT_COUNT + f} accounts with no trailing metadata.`,
+      `Jupiter V6 WhirlpoolSwapV2 route_v2 must contain exactly ${expectedAccounts} accounts with no trailing metadata.`,
     )
   }
   const ata = async (mint) => deriveAta(address(request.wallet), address(mint), tokenProgramOf(mint))
@@ -361,6 +378,11 @@ async function validateJupiterV2WhirlpoolRoute(instruction, request, built, deri
   ]) {
     if (instruction.accounts[index + f]?.role !== AccountRole.WRITABLE)
       throw new SwapExecutionError(`Jupiter V6 WhirlpoolSwapV2 ${label} account role is invalid.`)
+  }
+  // Orca checks that each one is a tick array of this pool, or an empty account.
+  for (const meta of instruction.accounts.slice(fixedAccounts)) {
+    if (meta.role !== AccountRole.WRITABLE)
+      throw new SwapExecutionError('Jupiter V6 WhirlpoolSwapV2 supplemental tick array account role is invalid.')
   }
 }
 

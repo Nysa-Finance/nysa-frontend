@@ -1,5 +1,5 @@
-// @ts-nocheck
 // Read-only data for every visitor: the market stream, analytics, updates, liquidations, Farm Points, APY history, health.
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { rpcCallsLastHour } from '../rpc.ts'
 import { getSnapshot, onSnapshot } from '../market.ts'
 import { getFeeReceiverMetadata, getPositions, getVaultHolders } from '../analytics.ts'
@@ -7,18 +7,18 @@ import { marketUpdates, marketLiquidations } from '../updates.ts'
 import { screeningStatus } from '../screening.ts'
 import { readSentry } from '../sentry.ts'
 import { read, POINTS, HISTORY } from '../storage.ts'
-import { clientIp, send } from '../http.ts'
+import { clientIp, send, type Route } from '../http.ts'
 import { VAULTS } from '../../shared/config.ts'
 
 const EMPTY_POINTS = 'address,cumulative_points,last_supplied_usd,last_snapshot_ts\n'
 
 // Streams are capped per client IP, so one client can't take every slot; a browser turned away polls /api/market.
-const clients = new Set()
+const clients = new Set<ServerResponse>()
 const MAX_CLIENTS = 5000
 const MAX_STREAMS_PER_IP = 5
-const streams = new Map()
-const event = (data) => `event: market\ndata: ${JSON.stringify(data)}\n\n`
-function events(req, res) {
+const streams = new Map<string | string[] | undefined, number>() // by client IP
+const event = (data: unknown) => `event: market\ndata: ${JSON.stringify(data)}\n\n`
+function events(req: IncomingMessage, res: ServerResponse) {
   const ip = clientIp(req)
   if ((streams.get(ip) ?? 0) >= MAX_STREAMS_PER_IP)
     return send(res, 429, { error: 'Too many connections from this address' })
@@ -34,7 +34,7 @@ function events(req, res) {
     if (!open) return
     open = false
     clients.delete(res)
-    const n = streams.get(ip) - 1
+    const n = streams.get(ip)! - 1
     if (n > 0) streams.set(ip, n)
     else streams.delete(ip)
   }
@@ -55,7 +55,7 @@ export function closeStreams() {
   for (const c of clients) c.end()
 }
 
-export const publicRoutes = [
+export const publicRoutes: Route[] = [
   [
     'GET',
     /^\/api\/market$/,
@@ -109,8 +109,8 @@ export const publicRoutes = [
     (req, res) => {
       const s = getSnapshot()
       const age = s ? Math.round((Date.now() - s.updatedAt) / 1000) : null
-      send(res, s && age < 300 ? 200 : 503, {
-        ok: !!s && age < 300,
+      send(res, s && age! < 300 ? 200 : 503, {
+        ok: !!s && age! < 300,
         marketAgeSec: age,
         sseClients: clients.size,
         rpcCallsLastHour: rpcCallsLastHour(),

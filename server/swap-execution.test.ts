@@ -151,7 +151,7 @@ assert.deepEqual(
     quotedOutput: capturedResponse.outAmount,
     slippageBps: capturedResponse.slippageBps,
     platformFeeBps: Number(capturedBuildRequest.platformFeeBps),
-    routeSteps: [{ variant: 47, aToB: false, bps: 10_000, inputIndex: 0, outputIndex: 1 }],
+    routeSteps: [{ variant: 47, aToB: false, supplementalTickArrays: 0, bps: 10_000, inputIndex: 0, outputIndex: 1 }],
   },
   'route parser expectations come from the sanitized live Jupiter Build fixture',
 )

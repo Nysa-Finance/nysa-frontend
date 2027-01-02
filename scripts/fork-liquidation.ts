@@ -14,6 +14,7 @@ import { Connection, Keypair, PublicKey, VersionedTransaction } from '@solana/we
 const URL_ = process.env.SOLANA_RPC
 if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(URL_ ?? ''))
   throw new Error('Set SOLANA_RPC to the local fork, e.g. http://127.0.0.1:8899')
+process.env.SOLANA_RPC_FALLBACK = URL_ // never mainnet, which doesn't have the fork's accounts
 const c = new Connection(URL_, 'confirmed')
 const call = async (method, params) => {
   const j = await (
@@ -27,13 +28,24 @@ const call = async (method, params) => {
   return j.result
 }
 const market = await import('../server/market.ts')
-const { LIVE, TOKENS } = await import('../src/config.ts')
+const { LIVE, TOKENS } = await import('../shared/config.ts')
 const m = LIVE.find((x) => x.id === 'sol-usdy-usdc')
 const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 
+// A refresh logs its errors and keeps the old data (the public RPC can refuse a read): retry until one succeeds.
+async function refresh() {
+  for (let i = 0; i < 5; i++) {
+    const before = market.getSnapshot()?.updatedAt
+    await market.refreshMarket()
+    if (market.getSnapshot()?.updatedAt !== before) return
+    await new Promise((r) => setTimeout(r, 2000))
+  }
+  throw new Error('The market refresh keeps failing.')
+}
+
 // Reload every reserve's oracle price account from mainnet, so Kamino sees fresh prices.
 async function refreshPrices() {
-  await market.refreshMarket()
+  await refresh()
   const { market: km } = market.getLive(m)
   const feeds = new Set(
     Object.values(m.reserves).map((r) =>
@@ -93,7 +105,7 @@ async function act(label, req) {
       throw new Error(
         `${label} failed: ${JSON.stringify(landed.meta.err)}\n${landed.meta.logMessages?.slice(-6).join('\n')}`,
       )
-    await market.refreshMarket()
+    await refresh()
     if (built.final) return console.log(`Borrower: ${label}`)
   }
 }
@@ -120,7 +132,7 @@ const index = JSON.parse((await read(INDEX)) ?? '{}')
 recordIndexedObligation(index, m.kaminoMarket, String(ob.obligationAddress), owner)
 await write(INDEX, JSON.stringify(index))
 
-await market.refreshMarket()
+await refresh()
 const info = await tx.liquidationInfo(m, owner)
 console.log(
   `\nLiquidatable loan ready: borrower ${owner}, debt ${info.debt.toFixed(2)} USDC, health factor ${info.hf.toFixed(3)}, up to ${info.maxRepay.toFixed(2)} USDC repayable now.`,

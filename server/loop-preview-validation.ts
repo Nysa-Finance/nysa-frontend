@@ -1,10 +1,19 @@
-// @ts-nocheck
 import Decimal from 'decimal.js'
 import { loopByMarket } from '../shared/config.ts'
+import type { ReserveMetrics } from './market.ts'
 
 export const LOOP_PREVIEW_MAX_AGE_MS = 150_000 // a preview lives 90s, and its snapshot may be older than the preview
 
-const decimal = (value) => {
+type Carry = {
+  estimatedCarryPct?: string | number | null
+  assumptions?: Record<string, unknown> | null
+  requiresAcknowledgement?: boolean
+  asOf?: string | null
+}
+type RiskReserve = Pick<ReserveMetrics, 'price' | 'maxLtv' | 'liqLtv' | 'oracleTs' | 'maxAge'>
+type MarketRisk = Record<keyof NonNullable<ReturnType<typeof loopMarketRiskFromSnapshot>>, string | number>
+
+const decimal = (value: unknown) => {
   if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return null
   try {
     const parsed = new Decimal(String(value))
@@ -14,17 +23,17 @@ const decimal = (value) => {
   }
 }
 
-function canonical(value) {
+function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical)
   if (!value || typeof value !== 'object') return value
   return Object.fromEntries(
     Object.keys(value)
       .sort()
-      .map((key) => [key, canonical(value[key])]),
+      .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
   )
 }
 
-function carryTimestamp(value) {
+function carryTimestamp(value: unknown) {
   if (typeof value !== 'string' || !value) return NaN
   return Date.parse(value)
 }
@@ -33,9 +42,13 @@ function carryTimestamp(value) {
 // sources stay the same, it moves by at most 0.25 percentage points, its acknowledgement need is unchanged and both
 // reads stay fresh.
 const RATE_FIELDS = ['collateralSupplyAprPct', 'collateralNativeApyPct', 'liabilityBorrowAprPct']
-const sources = (assumptions) =>
+const sources = (assumptions: Record<string, unknown> | null) =>
   assumptions && Object.fromEntries(Object.entries(assumptions).filter(([key]) => !RATE_FIELDS.includes(key)))
-export function loopCarryStillCurrent(previewCarry, currentCarry, now = Date.now()) {
+export function loopCarryStillCurrent(
+  previewCarry: Carry | null | undefined,
+  currentCarry: Carry | null | undefined,
+  now = Date.now(),
+) {
   if (!previewCarry || !currentCarry || !Number.isFinite(now)) return false
   const previewPct = decimal(previewCarry.estimatedCarryPct)
   const currentPct = decimal(currentCarry.estimatedCarryPct)
@@ -62,10 +75,13 @@ export function loopCarryStillCurrent(previewCarry, currentCarry, now = Date.now
   )
 }
 
-export function loopMarketRiskFromSnapshot(snapshot, marketId) {
+export function loopMarketRiskFromSnapshot(
+  snapshot: { reserves: Record<string, Record<string, RiskReserve>> } | null | undefined,
+  marketId: string,
+) {
   const loop = loopByMarket(marketId)
-  const collateral = snapshot?.reserves?.[marketId]?.[loop?.collateral]
-  const liability = snapshot?.reserves?.[marketId]?.[loop?.debt]
+  const collateral = snapshot?.reserves?.[marketId]?.[loop?.collateral!]
+  const liability = snapshot?.reserves?.[marketId]?.[loop?.debt!]
   if (!collateral || !liability) return null
   return {
     collateralPriceUsd: collateral.price,
@@ -79,7 +95,7 @@ export function loopMarketRiskFromSnapshot(snapshot, marketId) {
   }
 }
 
-function validOracle(timestamp, heartbeat, nowSeconds) {
+function validOracle(timestamp: unknown, heartbeat: unknown, nowSeconds: number) {
   const ts = decimal(timestamp)
   const age = decimal(heartbeat)
   return (
@@ -93,9 +109,13 @@ function validOracle(timestamp, heartbeat, nowSeconds) {
 }
 
 // Both live reserve oracles must be inside their heartbeats.
-export function loopMarketRiskStillCurrent(previewRisk, currentRisk, nowSeconds) {
+export function loopMarketRiskStillCurrent(
+  previewRisk: MarketRisk | null | undefined,
+  currentRisk: MarketRisk | null | undefined,
+  nowSeconds: number,
+) {
   if (!previewRisk || !currentRisk || !Number.isFinite(nowSeconds)) return false
-  const identityFields = [
+  const identityFields: (keyof MarketRisk)[] = [
     'collateralPriceUsd',
     'liabilityPriceUsd',
     'maxBorrowLtvPct',

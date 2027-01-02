@@ -1,9 +1,8 @@
-// @ts-nocheck
 // The position list replaces getProgramAccounts, which rate-limited RPC plans refuse (Alchemy free).
 import { createRequire } from 'node:module'
-import { address, getBase58Decoder, getBase58Encoder } from '@solana/kit'
-import { rpc } from './rpc.ts'
-import { LIVE, VAULTS, TOKENS } from '../shared/config.ts'
+import { address, getBase58Decoder, getBase58Encoder, type Signature } from '@solana/kit'
+import { rpc, type SolanaRpc } from './rpc.ts'
+import { LIVE, VAULTS, TOKENS, type Market, type Token, type Vault } from '../shared/config.ts'
 import { getVault } from './market.ts'
 import { compact, usd, dur, short } from '../shared/format.ts'
 import { read, write, INDEX } from './storage.ts'
@@ -15,7 +14,38 @@ const require = createRequire(import.meta.url)
 const KLEND = 'KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD'
 const KVAULT = 'KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd'
 
-const ADMIN = {
+// Everything read so far from the markets' and vaults' transactions, as saved on disk.
+type Update = {
+  id: string
+  sig: string
+  ts: number
+  source: string // the market's or vault's address
+  target: string
+  action: string | null
+  value: string | null
+}
+type Liquidation = { id: string; sig: string; ts: number; market: string } & ReturnType<typeof liquidation>
+export type MarketIndex = {
+  lastSig: Record<string, string>
+  updates: Update[]
+  liquidations: Liquidation[]
+  obligations: Record<string, string[]>
+  owners: Record<string, string>
+  vaultUsers: Record<string, string[]>
+}
+type Source = { address: string; vault?: { name: string; token: Token | null | undefined } }
+
+type Instruction = {
+  programIdIndex: number
+  accounts: readonly number[]
+  data: string
+  stackHeight?: number | null
+}
+type Transfer = { source: string; dest: string; amount: bigint }
+type Base58Encoder = ReturnType<typeof getBase58Encoder>
+type Definition = { name: string; layout: any } // layout: the SDK's own decoder, untyped
+
+const ADMIN: Record<string, string | null> = {
   initLendingMarket: 'Market created',
   updateLendingMarket: null,
   updateLendingMarketOwner: 'Market ownership transferred',
@@ -28,7 +58,7 @@ const ADMIN = {
   socializeLoss: 'Bad debt socialized',
   socializeLossV2: 'Bad debt socialized',
 }
-const kl = (name) => require(`@kamino-finance/klend-sdk/dist/@codegen/klend/instructions/${name}.js`)
+const kl = (name: string) => require(`@kamino-finance/klend-sdk/dist/@codegen/klend/instructions/${name}.js`)
 // initObligation: indexed (the position list), not listed.
 const IX_NAMES = [
   ...Object.keys(ADMIN),
@@ -36,37 +66,38 @@ const IX_NAMES = [
   'liquidateObligationAndRedeemReserveCollateral',
   'liquidateObligationAndRedeemReserveCollateralV2',
 ]
-const IXS = Object.fromEntries(
+const IXS: Record<string, Definition> = Object.fromEntries(
   IX_NAMES.map((name) => [Buffer.from(kl(name).DISCRIMINATOR).toString('hex'), { name, layout: kl(name).layout }]),
 )
-const MARKET_MODES = Object.fromEntries(
-  Object.values(require('@kamino-finance/klend-sdk/dist/@codegen/klend/types/UpdateLendingMarketMode.js'))
+const MARKET_MODES: Record<string, string> = Object.fromEntries(
+  Object.values<any>(require('@kamino-finance/klend-sdk/dist/@codegen/klend/types/UpdateLendingMarketMode.js'))
     .filter((c) => typeof c === 'function' && 'discriminator' in c)
     .map((c) => [c.discriminator, c.kind]),
 )
 
 const MAX64 = 0xffffffffffffffffn
-const u64 = (v, o = 0) => v.readBigUInt64LE(o)
-const pctOf = (x) => `${+Number(x).toFixed(2)}%`
-const bps = (n) => pctOf(Number(n) / 100)
-const text = (v) => v.toString('utf8').replace(/\0+$/, '')
-const addr = (v) => short(getBase58Decoder().decode(v.subarray(0, 32)), 4, 4)
-const secs = (n) => dur(Number(n))
-const chain = (v) =>
+const u64 = (v: Buffer, o = 0) => v.readBigUInt64LE(o)
+const pctOf = (x: number | bigint) => `${+Number(x).toFixed(2)}%`
+const bps = (n: number | bigint) => pctOf(Number(n) / 100)
+const text = (v: Buffer) => v.toString('utf8').replace(/\0+$/, '')
+const addr = (v: Buffer) => short(getBase58Decoder().decode(v.subarray(0, 32)), 4, 4)
+const secs = (n: bigint) => dur(Number(n))
+const chain = (v: Buffer) =>
   [0, 2, 4, 6]
     .map((i) => v.readUInt16LE(i))
     .filter((x) => x !== 0xffff)
     .join(' → ') || 'none'
-const amount = (n, t) => {
+const amount = (n: bigint, t?: Token | null) => {
   if (n === MAX64) return 'unlimited'
   if (!t) return String(n)
   const v = Number(n) / 10 ** t.decimals
   return v > 0 && v < 1 ? `${+v.toPrecision(3)} ${t.name}` : compact(v, t.name) // small minimums stay visible (0.001 USDC)
 }
 // an interval of 0 turns the cap off (klend)
-const withdrawalCap = (v, t) => (u64(v, 8) ? `${amount(u64(v), t)} per ${secs(u64(v, 8))}` : 'off')
-function curve(v) {
-  const pts = []
+const withdrawalCap = (v: Buffer, t?: Token | null) =>
+  u64(v, 8) ? `${amount(u64(v), t)} per ${secs(u64(v, 8))}` : 'off'
+function curve(v: Buffer) {
+  const pts: string[] = []
   for (let i = 0; i + 8 <= v.length; i += 8) {
     const p = `${pctOf(v.readUInt32LE(i) / 100)}: ${pctOf(v.readUInt32LE(i + 4) / 100)}`
     if (pts.at(-1) !== p) pts.push(p)
@@ -74,7 +105,10 @@ function curve(v) {
   return pts.join(', ')
 }
 
-const RESERVE = {
+// Each setting's label, and how its raw bytes read.
+type Setting = [label: string, format?: (v: Buffer, token?: Token | null) => string]
+
+const RESERVE: Record<string, Setting> = {
   UpdateLoanToValuePct: ['Max LTV', (v) => pctOf(v[0])],
   UpdateLiquidationThresholdPct: ['Liquidation LTV', (v) => pctOf(v[0])],
   UpdateMaxLiquidationBonusBps: ['Max liquidation bonus', (v) => bps(v.readUInt16LE(0))],
@@ -108,7 +142,7 @@ const RESERVE = {
   UpdateDeleveragingThresholdDecreaseBpsPerDay: ['Deleveraging threshold decrease', (v) => `${bps(u64(v))}/day`],
   UpdateDeleveragingBonusIncreaseBpsPerDay: ['Deleveraging bonus increase', (v) => `${bps(u64(v))}/day`],
 }
-const MARKET = {
+const MARKET: Record<string, Setting> = {
   UpdateName: ['Market name', (v) => text(v)],
   UpdateOwner: ['Market owner', addr],
   UpdateEmergencyCouncil: ['Emergency council', addr],
@@ -125,33 +159,38 @@ const MARKET = {
   UpdateReferralFeeBps: ['Referral fee', (v) => bps(v.readUInt16LE(0))],
   UpdateIndividualAutodeleverageMarginCallPeriodSecs: ['Auto-deleverage margin call period', (v) => secs(u64(v))],
 }
-const humanize = (kind) =>
+const humanize = (kind: string) =>
   kind
     .replace(/^Update/, '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/^./, (c) => c.toUpperCase())
     .replace(/ ([A-Z])(?=[a-z])/g, (_, c) => ' ' + c.toLowerCase())
-const isFlag = (kind) =>
+const isFlag = (kind: string) =>
   /Enabled$|Disabled$|EmergencyMode$|ImmutableFlag$|DisableNonceBlock$|PermissionedOps$/.test(kind)
 
-export function describe(name, args, token) {
+// `args` is what the SDK's layout decoded, or {} when it couldn't.
+export function describe(
+  name: string,
+  args: any,
+  token?: Token | null,
+): { action: string | null; value: string | null } {
   if (name === 'updateReserveConfig') {
     const kind = Object.keys(args.mode)[0]
-    const [label, fmt] = RESERVE[kind] ?? [humanize(kind)]
+    const [label, fmt]: Setting = RESERVE[kind] ?? [humanize(kind)]
     return { action: label, value: fmt ? safe(() => fmt(Buffer.from(args.value), token)) : null }
   }
   if (name === 'updateLendingMarket') {
     const kind = MARKET_MODES[Number(args.mode)] ?? `Mode ${args.mode}`
     const v = Buffer.from(args.value)
     if (isFlag(kind)) return { action: humanize(kind), value: v[0] ? 'on' : 'off' }
-    const [label, fmt] = MARKET[kind] ?? [humanize(kind), (b) => String(u64(b))]
-    return { action: label, value: safe(() => fmt(v)) }
+    const [label, fmt]: Setting = MARKET[kind] ?? [humanize(kind), (b) => String(u64(b))]
+    return { action: label, value: safe(() => fmt!(v)) }
   }
   if (name === 'initFarmsForReserve')
     return { action: ADMIN[name], value: ['collateral', 'debt'][Number(args.mode)] ?? null }
   return { action: ADMIN[name], value: null }
 }
-function safe(fn) {
+function safe(fn: () => string) {
   try {
     return fn()
   } catch {
@@ -161,10 +200,10 @@ function safe(fn) {
 
 const RESERVES = new Map(LIVE.flatMap((m) => Object.entries(m.reserves).map(([id, reserve]) => [reserve, TOKENS[id]])))
 
-function transfers(ixs, keys, b58) {
-  const out = []
+function transfers(ixs: readonly Instruction[], keys: string[], b58: Base58Encoder) {
+  const out: Transfer[] = []
   for (const ix of ixs) {
-    if (!TOKEN_PROGRAMS.has(keys[ix.programIdIndex])) continue
+    if (!(TOKEN_PROGRAMS as ReadonlySet<string>).has(keys[ix.programIdIndex])) continue
     const data = Buffer.from(b58.encode(ix.data))
     const accounts = ix.accounts.map((i) => keys[i])
     // Transfer: source, destination, …  TransferChecked: source, mint, destination, …  Both carry the amount at byte 1.
@@ -179,11 +218,11 @@ function transfers(ixs, keys, b58) {
 // Debt repaid into the repay reserve's liquidity vault; collateral paid out of the withdraw reserve's (fees included).
 // accounts: liquidator, obligation, lendingMarket, authority, repayReserve, repayMint, repaySupply, withdrawReserve,
 // withdrawMint, collateralMint, collateralSupply, withdrawLiquiditySupply, …
-export function liquidation(accounts, moves, owners = {}) {
+export function liquidation(accounts: string[], moves: Transfer[], owners: Record<string, string> = {}) {
   const repay = RESERVES.get(accounts[4])
   const withdraw = RESERVES.get(accounts[7])
-  const sum = (pick) => moves.filter(pick).reduce((s, m) => s + m.amount, 0n)
-  const units = (n, t) => (t ? Number(n) / 10 ** t.decimals : null)
+  const sum = (pick: (m: Transfer) => boolean) => moves.filter(pick).reduce((s, m) => s + m.amount, 0n)
+  const units = (n: bigint, t?: Token) => (t ? Number(n) / 10 ** t.decimals : null)
   return {
     obligation: accounts[1],
     owner: owners[accounts[1]] ?? null,
@@ -201,8 +240,8 @@ export function liquidation(accounts, moves, owners = {}) {
   }
 }
 
-const kv = (name) => require(`@kamino-finance/klend-sdk/dist/@codegen/kvault/instructions/${name}.js`)
-const VAULT_ADMIN = {
+const kv = (name: string) => require(`@kamino-finance/klend-sdk/dist/@codegen/kvault/instructions/${name}.js`)
+const VAULT_ADMIN: Record<string, string | null> = {
   initVault: 'Vault created',
   updateVaultConfig: null,
   updateReserveAllocation: 'Allocation',
@@ -215,14 +254,14 @@ const VAULT_ADMIN = {
   updateSharesMetadata: 'Shares name/symbol updated',
 }
 const VAULT_DEPOSITS = ['deposit', 'depositWithMinSharesOut', 'buy', 'buyWithMinSharesOut'] // accounts[0] = user
-const VIXS = Object.fromEntries(
+const VIXS: Record<string, Definition> = Object.fromEntries(
   [...Object.keys(VAULT_ADMIN), ...VAULT_DEPOSITS].map((name) => [
     Buffer.from(kv(name).DISCRIMINATOR).toString('hex'),
     { name, layout: kv(name).layout },
   ]),
 )
-const bool = (v) => (v[0] ? 'on' : 'off')
-const VAULT_FIELDS = {
+const bool = (v: Buffer) => (v[0] ? 'on' : 'off')
+const VAULT_FIELDS: Record<string, Setting> = {
   PerformanceFeeBps: ['Performance fee', (v) => bps(u64(v))],
   ManagementFeeBps: ['Management fee', (v) => bps(u64(v))],
   DepositCap: ['Deposit cap', (v, t) => (u64(v) ? amount(u64(v), t) : 'unlimited')], // 0 = uncapped
@@ -245,10 +284,15 @@ const VAULT_FIELDS = {
   AllowInvestInWhitelistedReservesOnly: ['Invest only in whitelisted reserves', bool],
 }
 
-export function describeVault(name, args, vaultToken, reserveToken) {
+export function describeVault(
+  name: string,
+  args: any,
+  vaultToken?: Token | null,
+  reserveToken?: Token | null,
+): { action: string | null; value: string | null } {
   if (name === 'updateVaultConfig') {
     const kind = Object.keys(args.entry ?? {})[0] ?? 'config'
-    const [label, fmt] = VAULT_FIELDS[kind] ?? [humanize(kind)]
+    const [label, fmt]: Setting = VAULT_FIELDS[kind] ?? [humanize(kind)]
     return { action: label, value: fmt ? safe(() => fmt(Buffer.from(args.data), vaultToken)) : null }
   }
   if (name.startsWith('updateReserveAllocation')) {
@@ -260,31 +304,33 @@ export function describeVault(name, args, vaultToken, reserveToken) {
   return { action: VAULT_ADMIN[name], value: null }
 }
 
-async function indexNew(src, state, client = rpc) {
+async function indexNew(src: Source, state: MarketIndex, client: SolanaRpc = rpc!) {
   const marketAddr = src.address
   const b58 = getBase58Encoder()
-  const sigs = []
-  for (let before; ;) {
+  const sigs: { signature: Signature; err: unknown }[] = []
+  for (let before: Signature | undefined; ;) {
     const page = await client
       .getSignaturesForAddress(address(marketAddr), {
         limit: 1000,
         before,
-        until: state.lastSig[marketAddr] ?? undefined,
+        until: (state.lastSig[marketAddr] as Signature) ?? undefined,
       })
       .send()
     sigs.push(...page)
     if (page.length < 1000) break
-    before = page.at(-1).signature
+    before = page.at(-1)!.signature
   }
   if (!sigs.length) return false
   const seen = new Set([...state.updates, ...state.liquidations].map((u) => u.id))
   const ok = sigs.filter((s) => !s.err).reverse()
   for (let i = 0; i < ok.length; i += 4) {
-    // Version 1 is Solana's newer transaction format; asking for 0 would fail on those.
+    // Version 1 is Solana's newer transaction format; asking for 0 would fail on those. (The installed kit only types 0.)
     const txs = await Promise.all(
       ok
         .slice(i, i + 4)
-        .map((s) => client.getTransaction(s.signature, { encoding: 'json', maxSupportedTransactionVersion: 1 }).send()),
+        .map((s) =>
+          client.getTransaction(s.signature, { encoding: 'json', maxSupportedTransactionVersion: 1 as 0 }).send(),
+        ),
     )
     txs.forEach((t, j) => {
       if (!t) return
@@ -297,9 +343,9 @@ async function indexNew(src, state, client = rpc) {
       // Inner instructions too (CPI, e.g. through a multisig), each with the calls it made.
       // ponytail: a liquidation called through another program shares that group, so a flash loan from the same
       // reserve in the same group would count toward "repaid"; split by stackHeight further if a bot ever does that.
-      const all = []
+      const all: { ix: Instruction; calls: readonly Instruction[] }[] = []
       t.transaction.message.instructions.forEach((ix, i) => {
-        const inner = t.meta?.innerInstructions?.find((g) => g.index === i)?.instructions ?? []
+        const inner: readonly Instruction[] = t.meta?.innerInstructions?.find((g) => g.index === i)?.instructions ?? []
         all.push({ ix, calls: inner })
         inner.forEach((x, j) => {
           const end = inner.findIndex((y, k) => k > j && (y.stackHeight ?? 2) <= (x.stackHeight ?? 2))
@@ -337,7 +383,7 @@ async function indexNew(src, state, client = rpc) {
           return
         }
         const reserve = accounts.find((a) => RESERVES.has(a))
-        const token = reserve && RESERVES.get(reserve)
+        const token = (reserve && RESERVES.get(reserve)) as Token | undefined
         let args = {}
         try {
           args = def.layout.decode(data.subarray(8))
@@ -359,7 +405,17 @@ async function indexNew(src, state, client = rpc) {
   return true
 }
 
-function indexVaultIx(src, state, seen, sig, t, k, ix, keys, b58) {
+function indexVaultIx(
+  src: Source,
+  state: MarketIndex,
+  seen: Set<string>,
+  sig: string,
+  t: { blockTime: bigint | null },
+  k: number,
+  ix: Instruction,
+  keys: string[],
+  b58: Base58Encoder,
+) {
   if (keys[ix.programIdIndex] !== KVAULT) return
   const data = Buffer.from(b58.encode(ix.data))
   const def = VIXS[data.subarray(0, 8).toString('hex')]
@@ -386,12 +442,12 @@ function indexVaultIx(src, state, seen, sig, t, k, ix, keys, b58) {
     sig,
     ts: Number(t.blockTime),
     source: src.address,
-    target: reserve ? `${src.vault.name} → ${RESERVES.get(reserve).name} reserve` : `${src.vault.name} vault`,
-    ...describeVault(def.name, args, src.vault.token, reserve && RESERVES.get(reserve)),
+    target: reserve ? `${src.vault!.name} → ${RESERVES.get(reserve)!.name} reserve` : `${src.vault!.name} vault`,
+    ...describeVault(def.name, args, src.vault!.token, (reserve && RESERVES.get(reserve)) as Token | undefined),
   })
 }
 
-function vaultToken(v) {
+function vaultToken(v: Vault) {
   try {
     return Object.values(TOKENS).find((t) => t.mint === String(getVault(v.id).state.tokenMint))
   } catch {
@@ -401,16 +457,16 @@ function vaultToken(v) {
 
 // Also how the snapshot finds every position and vault depositor without getProgramAccounts.
 export async function refreshIndex(
-  client = rpc,
+  client: SolanaRpc = rpc!,
   {
-    markets = LIVE,
+    markets = LIVE as Market[],
     vaults = VAULTS,
     readIndex = () => read(INDEX),
-    writeIndex = (serialized) => write(INDEX, serialized),
+    writeIndex = (serialized: string) => write(INDEX, serialized),
     resolveVaultToken = vaultToken,
   } = {},
 ) {
-  const state = {
+  const state: MarketIndex = {
     lastSig: {},
     updates: [],
     liquidations: [],
@@ -429,7 +485,7 @@ export async function refreshIndex(
   return state
 }
 
-let cached = null
+let cached: Promise<MarketIndex> | null = null
 let cachedAt = 0
 export function freshIndex() {
   if (!cached || Date.now() - cachedAt > 60_000) {

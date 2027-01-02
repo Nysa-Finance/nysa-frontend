@@ -1,5 +1,4 @@
-// @ts-nocheck
-import { LOOPS, MARKETS, TOKENS, loopByMarket } from '../shared/config.ts'
+import { LOOPS, MARKETS, TOKENS, loopByMarket, type Market, type Pair, type Token } from '../shared/config.ts'
 import { calculateCarryPct, carryNeedsAcknowledgement } from '../shared/loop-policy.ts'
 
 export const LOOP_ALLOWED_MARKET_IDS = Object.freeze(LOOPS.map((loop) => loop.market))
@@ -9,9 +8,22 @@ export const LOOP_POSITION_MARKET_IDS = Object.freeze(LOOPS.map((loop) => loop.m
 export const LOOP_ACK_POLICY_VERSION = 'nysa-loop-ack-v1'
 const SNAPSHOT_MAX_AGE_MS = 60_000
 
-const finite = (value) => typeof value === 'number' && Number.isFinite(value)
-const reason = (code, message) => ({ code, message })
-const marketIsActive = (market) =>
+type Reason = { code: string; message: string }
+// What these checks read from the market snapshot.
+type ReserveRates = {
+  supplyAPR?: number
+  borrowAPR?: number | null
+  nativeApy?: number | null
+  nativeApySource?: string | null
+}
+type Allocations = Record<
+  string,
+  { allocations?: { market: string; reserve: string; collateral?: string[]; invested: number }[] }
+>
+
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const reason = (code: string, message: string): Reason => ({ code, message })
+const marketIsActive = (market?: Market & { visible?: boolean }) =>
   !!market && market.visible !== false && MARKETS.some((candidate) => candidate.id === market.id)
 
 // Fail closed. Full close does not inherit entry-only allocation, carry or risk-approval gates.
@@ -23,9 +35,21 @@ export function evaluateLoopActionReadiness({
   positionVerified = false,
   builderAvailable = false,
   previewAcknowledgementValid = false,
+}: {
+  action?: string
+  strategy?: {
+    enabled?: boolean
+    unavailableReasons?: Reason[]
+    carry?: { requiresAcknowledgement?: boolean } | null
+  } | null
+  routeReadiness?: { executionEnabled?: boolean; unavailableReasons?: Reason[] } | null
+  positionId?: string | null
+  positionVerified?: boolean
+  builderAvailable?: boolean
+  previewAcknowledgementValid?: boolean
 } = {}) {
-  const unavailableReasons = []
-  if (!['loop-open', 'loop-close'].includes(action)) {
+  const unavailableReasons: Reason[] = []
+  if (!['loop-open', 'loop-close'].includes(action!)) {
     unavailableReasons.push(reason('unsupported-loop-action', 'This loop action is not supported.'))
     return { executionEnabled: false, unavailableReasons }
   }
@@ -77,7 +101,7 @@ export function evaluateLoopActionReadiness({
   return { executionEnabled: unavailableReasons.length === 0, unavailableReasons }
 }
 
-function allocationExists(vaults, market, collateral, liability) {
+function allocationExists(vaults: Allocations | null | undefined, market: Market, collateral: Token, liability: Token) {
   return Object.values(vaults ?? {}).some((vault) =>
     (vault?.allocations ?? []).some(
       (allocation) =>
@@ -92,7 +116,13 @@ function allocationExists(vaults, market, collateral, liability) {
   )
 }
 
-function carryStatus(reserves, pair, leverage, marketId, snapshotUpdatedAt) {
+function carryStatus(
+  reserves: Record<string, ReserveRates> | null | undefined,
+  pair: Pair,
+  leverage: number,
+  marketId: string,
+  snapshotUpdatedAt: number,
+) {
   const collateral = reserves?.[pair.collateral]
   const liability = reserves?.[pair.liability]
   const supplyAprPct = collateral?.supplyAPR
@@ -104,11 +134,11 @@ function carryStatus(reserves, pair, leverage, marketId, snapshotUpdatedAt) {
     liabilityBorrowSource: 'Kamino reserve borrow APR',
     collateralSupplyAprPct: finite(supplyAprPct) ? supplyAprPct : null,
     collateralNativeApyPct: nativeApyPct,
-    collateralNativeApySource: nativeApyPct == null ? null : (collateral.nativeApySource ?? null), // 'price' measured, 'env' USDY_APY
+    collateralNativeApySource: nativeApyPct == null ? null : (collateral!.nativeApySource ?? null), // 'price' measured, 'env' USDY_APY
     liabilityBorrowAprPct: finite(borrowAprPct) ? borrowAprPct : null,
     leverage,
   }
-  const finish = (estimatedCarryPct) => {
+  const finish = (estimatedCarryPct: string | null) => {
     const requiresAcknowledgement = carryNeedsAcknowledgement(estimatedCarryPct)
     return {
       estimatedCarryPct,
@@ -149,17 +179,31 @@ export function evaluateLoopStrategy({
   feasibilityPassed = false,
   leverage = 1.5,
   now = Date.now(),
+}: {
+  marketId?: string
+  market?: Market
+  allowedMarketIds?: readonly string[]
+  vaults?: Allocations | null
+  reserves?: Record<string, ReserveRates> | null
+  snapshotUpdatedAt?: number
+  providerConfigured?: boolean
+  productionProviderConfigured?: boolean
+  treasuryConfigured?: boolean
+  riskApproval?: { owner?: string; approvedAt?: string } | null
+  feasibilityPassed?: boolean
+  leverage?: number
+  now?: number
 } = {}) {
-  const unavailableReasons = []
+  const unavailableReasons: Reason[] = []
   const active = marketIsActive(market)
   if (!active) unavailableReasons.push(reason('market-inactive', 'The selected Nysa market is not active.'))
   if (!Array.isArray(allowedMarketIds) || !allowedMarketIds.includes(marketId))
     unavailableReasons.push(
       reason('market-not-allowlisted', 'The selected market is not allowlisted for router or loop entry.'),
     )
-  if (active && Array.isArray(market.pairs)) {
+  if (active && Array.isArray(market!.pairs)) {
     const loop = loopByMarket(marketId)
-    const pair = market.pairs.find(
+    const pair = market!.pairs.find(
       (candidate) => candidate.collateral === loop?.collateral && candidate.liability === loop?.debt,
     )
     const collateral = pair ? TOKENS[pair.collateral] : null
@@ -168,7 +212,7 @@ export function evaluateLoopStrategy({
       !pair ||
       !collateral ||
       !liability ||
-      (!loop.betaOnly && !allocationExists(vaults, market, collateral, liability))
+      (!loop!.betaOnly && !allocationExists(vaults, market!, collateral, liability))
     ) {
       unavailableReasons.push(
         reason(
@@ -220,7 +264,7 @@ export function evaluateLoopStrategy({
         )
       return {
         id: marketId,
-        marketName: market.name,
+        marketName: market!.name,
         pair,
         enabled: unavailableReasons.length === 0,
         unavailableReasons,
