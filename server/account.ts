@@ -259,7 +259,11 @@ async function readAccount(wallet) {
 }
 
 // Kamino's UI stakes vault deposits in the vault farm: they count as klend-sdk counts them (the active stake).
-export async function vaultShares(live, owners, config) {
+export async function vaultShares(
+  live,
+  owners: string[],
+  config?,
+): Promise<Map<string, { wallet: number; staked: number }>> {
   const dec = Number(live.state.sharesMintDecimals)
   const atas = await Promise.all(owners.map((o) => ataOf(address(o), live.state.sharesMint, TOKEN_PROGRAM)))
   const pdas = live.farm

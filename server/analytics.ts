@@ -1,17 +1,16 @@
-// @ts-nocheck
 import { address, fetchEncodedAccounts, getAddressDecoder, isAddress } from '@solana/kit'
-import { LIVE, VAULTS, swapTokens } from '../shared/config.ts'
+import { LIVE, VAULTS, swapTokens, type Vault } from '../shared/config.ts'
 import { localForkExecutionEnabled } from './local-fork-execution.ts'
 import { RPC_URL, rpc, isLoopbackRpc } from './rpc.ts'
 import { getLive, getVault, num } from './market.ts'
-import { freshIndex } from './updates.ts'
+import { freshIndex, type MarketIndex } from './updates.ts'
 import { vaultShares } from './account.ts'
 import { indexedPositionSummary, obligationPair } from './positions.ts'
 import { FEE_BPS, feeAccountEnv } from './swap.ts'
 
 const addrDecoder = getAddressDecoder()
 
-const publicAddress = (value) => (typeof value === 'string' && isAddress(value) ? value : null)
+const publicAddress = (value: unknown) => (typeof value === 'string' && isAddress(value) ? value : null)
 
 // Fee receivers are public configuration; this metadata performs no chain reads and never returns RPC settings.
 export function getFeeReceiverMetadata({ env = process.env, rpcUrl = RPC_URL } = {}) {
@@ -58,18 +57,18 @@ export async function readPositions({
 
 // Every wallet that ever deposited (from the market index, Kamino's UI included) plus the 20 largest share holders,
 // which catches shares moved to another wallet. Alchemy refuses a getProgramAccounts scan of the Token program.
-async function readHolders(v, index) {
+async function readHolders(v: Vault, index: MarketIndex) {
   const live = getVault(v.id)
-  const largest = (await rpc.getTokenLargestAccounts(live.state.sharesMint).send()).value.filter(
+  const largest = (await rpc!.getTokenLargestAccounts(live.state.sharesMint).send()).value.filter(
     (a) => Number(a.amount) > 0 && String(a.address) !== String(live.farm?.state.farmVault),
   ) // farm's own account: counted per staker
   const accounts = largest.length
     ? await fetchEncodedAccounts(
-        rpc,
+        rpc!,
         largest.map((a) => a.address),
       )
     : []
-  const owners = new Set(index.vaultUsers?.[v.address] ?? [])
+  const owners = new Set<string>(index.vaultUsers?.[v.address] ?? [])
   for (const a of accounts) if (a.exists) owners.add(addrDecoder.decode(a.data.subarray(32, 64)))
   return [...(await vaultShares(live, [...owners])).entries()]
     .map(([owner, x]) => ({ owner, ...x }))
@@ -77,8 +76,8 @@ async function readHolders(v, index) {
     .sort((a, b) => b.wallet + b.staked - (a.wallet + a.staked))
 }
 
-function cachedFor(ms, read) {
-  let cached = null
+function cachedFor<T>(ms: number, read: () => Promise<T>) {
+  let cached: Promise<T> | null = null
   let cachedAt = 0
   const get = () => {
     if (!cached || Date.now() - cachedAt > ms) {

@@ -70,4 +70,5 @@ export function createRpc(url?: string) {
   })
 }
 
+export type SolanaRpc = ReturnType<typeof createRpc>
 export const rpc = RPC_URL ? createRpc() : null

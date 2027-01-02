@@ -3,6 +3,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { UserError } from './tx.ts'
 import { isSanctioned, screeningReady } from './screening.ts'
 
+// Method, path and handler: main.ts serves the first route that matches.
+export type Route = [
+  method: string,
+  path: RegExp,
+  handler: (req: IncomingMessage, res: ServerResponse, params: string[]) => unknown,
+]
+
 export function send(
   res: ServerResponse,
   status: number,

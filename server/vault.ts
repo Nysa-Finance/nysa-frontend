@@ -163,10 +163,12 @@ export async function readVault(v, markets, now) {
   }
 }
 
+type VaultRead = Awaited<ReturnType<typeof readVault>>
+
 // A vault that fails to read is left out (logged) so the markets still load.
 export async function readVaults(markets, now) {
-  const live = new Map()
-  const views = {}
+  const live = new Map<string, VaultRead['live']>()
+  const views: Record<string, VaultRead['view']> = {}
   for (const v of VAULTS) {
     try {
       const r = await readVault(v, markets, now)

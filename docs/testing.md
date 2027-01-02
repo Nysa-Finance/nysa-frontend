@@ -16,12 +16,16 @@ pass wrong values on purpose.
 
 ## End-to-end
 
+Install [Surfpool](https://github.com/solana-foundation/surfpool/releases) 1.12 or later from its releases, then:
+
 ```bash
-brew install txtx/taps/surfpool
 npm run test:e2e
 ```
 
-It starts a [Surfpool](https://github.com/txtx/surfpool) fork of mainnet, funds throwaway wallets and lands every lending
+The Homebrew formula is still at 1.0.0, which can't load Kamino's current program: every transaction then fails with
+`InvalidProgramForExecution`. When Kamino upgrades its program, a Surfpool update may be needed again.
+
+It starts a Surfpool fork of mainnet, funds throwaway wallets and lands every lending
 and vault transaction the backend builds on the real Kamino market and vault: supply, borrow, repay all, withdraw all,
 vault deposit and withdraw, withdraw of staked shares, and the message for a wallet without SOL. It checks balances, compute
 limit and priority fee, in one to two minutes.
