@@ -24,7 +24,7 @@ import { parsePoints } from '../shared/points.ts'
 import { pct } from '../shared/format.ts'
 import { liquidationBonusRange } from '../shared/finance.ts'
 import { loopPositionFullyClosed } from './loop-positions.ts'
-import { event, skipNextPageview } from './analytics.ts'
+import { event, skipNextPageview, trackFailure } from './analytics.ts'
 import { reportError } from './report.ts'
 import {
   fromBase64,
@@ -939,7 +939,7 @@ async function settleSwapChainOutcome(signature, pending) {
   const symbol = (mint) => Object.values(TOKENS).find((t) => t.mint === mint)?.name
   if (classified.status === 'confirmed')
     event('Swap', { from: symbol(pending.inputMint), to: symbol(pending.outputMint) })
-  else event('Transaction failed', { action: 'swap', reason: 'error' })
+  else trackFailure('swap', `Swap failed on-chain: ${classified.error}`)
   state.swapPending = null
   saveSwapOutcome(outcome)
   if (classified.status === 'confirmed') await loadAccount(true)
@@ -1026,7 +1026,7 @@ export async function signAndSendSwap({ built, request, outputTokenId, flow, flo
     )
   } catch (error) {
     await clearSwapPending(id) // signTransaction cannot broadcast the transaction
-    event('Transaction failed', { action: 'swap', reason: definiteWalletRejection(error) ? 'rejected' : 'error' })
+    trackFailure('swap', error)
     throw error
   }
   const signedTransaction = signed?.[0]?.signedTransaction
@@ -1272,7 +1272,7 @@ async function resumeDeeplink(ret) {
     if (ret.error) {
       if (!(await clearSwapPending(swapPending.reservationId))) return
       saveSwapOutcome({ ...swapPending, status: 'rejected' })
-      event('Transaction failed', { action: 'swap', reason: 'rejected' })
+      trackFailure('swap', ret.error)
       report('Swap', ret.error)
       state.handoff = { status: 'error', label: 'Swap', error: ret.error }
       return
@@ -1349,7 +1349,7 @@ async function resumeDeeplink(ret) {
     report(label, ret.error)
     state.handoff = { status: 'error', label, error: ret.error }
     if (params?.swapFlow) await saveLendingFlowOutcome(params, 'rejected').catch(() => {})
-    event('Transaction failed', { action: params.kind, reason: 'rejected' })
+    trackFailure(params.kind, ret.error)
     return
   }
   if (state.address !== pending.wallet || account?.address !== pending.wallet) {
@@ -1969,11 +1969,12 @@ export async function sendKaminoAction(
       const rejected = e?.code === 'TRANSACTION_REJECTED' || /reject|cancel/i.test(e?.message)
       await saveLendingFlowOutcome(params, rejected ? 'rejected' : 'failed').catch(() => {})
     }
-    event('Transaction failed', { action: kind, reason: /reject|cancel/i.test(e?.message) ? 'rejected' : 'error' })
+    trackFailure(kind, e)
     throw e
   }
 }
 
+// A failure is counted by the page, which may try once more with a fresh quote (Loop.vue).
 export async function sendLoopAction(
   kind,
   { market, amount, leverage, previewId, acknowledgementKey, positionId } = {},
@@ -1991,35 +1992,26 @@ export async function sendLoopAction(
     positionId,
     loopAction: true,
   }
-  try {
-    const signature = await runAction(params, {
-      verifyConfirmed:
-        kind === 'loop-close'
-          ? async () => {
-              const accountSnapshot = await loadAccount(true)
-              return (
-                !!accountSnapshot &&
-                loopPositionFullyClosed(
-                  accountSnapshot.loopPositions,
-                  positionId,
-                  accountSnapshot.loopPositionReadStatus,
-                  market,
-                )
+  const signature = await runAction(params, {
+    verifyConfirmed:
+      kind === 'loop-close'
+        ? async () => {
+            const accountSnapshot = await loadAccount(true)
+            return (
+              !!accountSnapshot &&
+              loopPositionFullyClosed(
+                accountSnapshot.loopPositions,
+                positionId,
+                accountSnapshot.loopPositionReadStatus,
+                market,
               )
-            }
-          : null,
-    })
-    event(kind === 'loop-open' ? 'Multiply loop opened' : 'Multiply loop fully closed', { market })
-    await loadAccount(true)
-    return signature
-  } catch (error) {
-    if (error?.code === 'PENDING_TRANSACTION' || error?.code === 'ACTION_RESERVATION_LOCK_UNAVAILABLE') throw error
-    event('Transaction failed', {
-      action: kind,
-      reason: /reject|cancel/i.test(error?.message ?? '') ? 'rejected' : 'error',
-    })
-    throw error
-  }
+            )
+          }
+        : null,
+  })
+  event(kind === 'loop-open' ? 'Multiply loop opened' : 'Multiply loop fully closed', { market })
+  await loadAccount(true)
+  return signature
 }
 
 export async function sendLoopSetup({ market } = {}) {
@@ -2045,10 +2037,7 @@ async function act(params) {
     trackSuccess(params)
     return sig
   } catch (e) {
-    event('Transaction failed', {
-      action: params.kind,
-      reason: /reject|cancel/i.test(e?.message) ? 'rejected' : 'error',
-    })
+    trackFailure(params.kind, e)
     throw e
   }
 }

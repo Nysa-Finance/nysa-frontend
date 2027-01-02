@@ -2,6 +2,10 @@
 // Failures only the page sees (the wallet, the connection, a crash) go to the server's error log, so nobody has to report
 // them. Never the user saying no. The server drops what it already recorded itself (server/tx-errors.ts).
 const REFUSED_BY_USER = /reject|denied|declin|cancel/i
+// An answer from our server (it has a status) is never the user's, whatever its words.
+export const refusedByUser = (error) =>
+  [4001, 5000, 'ACTION_REJECTED'].includes(error?.code) ||
+  (error?.status == null && REFUSED_BY_USER.test(String(error?.message ?? error)))
 const REPEAT_MS = 60_000
 const sent = new Map()
 
@@ -9,8 +13,7 @@ export function reportError(action, error, { wallet, walletApp } = {}) {
   try {
     const message = String(error?.message ?? error)
     const cause = error?.cause?.message ?? error?.cause
-    if ([4001, 5000, 'ACTION_REJECTED'].includes(error?.code)) return
-    if (error?.status == null && REFUSED_BY_USER.test(message)) return
+    if (refusedByUser(error)) return
     const key = `${action} ${message}`
     if (Date.now() - sent.get(key) < REPEAT_MS) return
     sent.set(key, Date.now())
