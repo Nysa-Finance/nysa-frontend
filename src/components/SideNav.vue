@@ -23,6 +23,7 @@ const GROUPS = [
       { to: '/portfolio', label: 'Portfolio', icon: 'icon-portfolio.png' },
     ],
   },
+  { label: 'Security', links: [{ to: '/sentry', label: 'Sentry', icon: 'icon-sentry.png' }] },
 ]
 const shown = (link) =>
   (link.to !== '/swap' || state.swapVisible) && (link.to !== '/loop' || LOOP_ENABLED || state.loopVisible)
