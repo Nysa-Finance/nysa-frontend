@@ -1,10 +1,48 @@
-// @ts-nocheck
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
-import { getCompiledTransactionMessageDecoder, getTransactionDecoder, isAddress } from '@solana/kit'
+import {
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+  isAddress,
+  type ReadonlyUint8Array,
+} from '@solana/kit'
 
 const MAX_ENTRIES = 10_000
 const MAX_MESSAGE_BYTES = 1232
-const clone = (value) => structuredClone(value)
+const clone = <T>(value: T): T => structuredClone(value)
+
+// What an intent remembers about the transaction it authorizes: each kind has its own fields, checked below.
+type Metadata = Record<string, any> | null
+type IntentInput = { wallet?: string; messageBytes?: ReadonlyUint8Array; metadata?: Metadata; expiresAt?: number }
+export type Intent = { id: string; wallet: string; expiresAt: number; metadata: Metadata }
+export type IntentStore = {
+  issue(input?: IntentInput): Intent
+  assertAndConsume(id: string, wallet: string, messageBytes: ReadonlyUint8Array): Intent
+  size(): number
+}
+// `metadata` is the intent's: loop setups are matched more loosely than loops.
+type MessageMatcher = (original: ReadonlyUint8Array, candidate: ReadonlyUint8Array, metadata: any) => boolean
+type StoreOptions = {
+  ttlMs?: number
+  maxEntries?: number
+  now?: () => number
+  idFactory?: () => string
+  messageMatcher?: MessageMatcher | null
+}
+
+// A decoded transaction message. Some kit versions name the lookup indexes differently.
+type Lookup = {
+  lookupTableAddress: string
+  writableIndexes?: readonly number[]
+  writableIndices?: readonly number[]
+  readonlyIndexes?: readonly number[]
+  readableIndices?: readonly number[]
+}
+type Instruction = { programAddressIndex: number; accountIndices?: readonly number[]; data?: unknown }
+type Message = {
+  header: { numSignerAccounts: number; numReadonlySignerAccounts: number; numReadonlyNonSignerAccounts: number }
+  staticAccounts: readonly string[]
+  addressTableLookups?: readonly Lookup[]
+}
 
 export class TransactionIntentError extends Error {}
 
@@ -45,7 +83,7 @@ const BORROWER_FLOW_ACTIONS = new Map([
   ['withdraw-sell:withdraw', 'withdraw'],
 ])
 
-function validateBorrowerFlowMetadata(metadata) {
+function validateBorrowerFlowMetadata(metadata: Metadata | undefined) {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || metadata.kind !== 'borrower-flow') {
     throw new TransactionIntentError('Invalid borrower flow transaction intent metadata.')
   }
@@ -71,7 +109,7 @@ function validateBorrowerFlowMetadata(metadata) {
   }
 }
 
-function messageDigest(messageBytes) {
+function messageDigest(messageBytes: unknown) {
   if (!(messageBytes instanceof Uint8Array) || messageBytes.length === 0 || messageBytes.length > MAX_MESSAGE_BYTES) {
     throw new TransactionIntentError('Invalid transaction message bytes.')
   }
@@ -79,7 +117,11 @@ function messageDigest(messageBytes) {
 }
 
 // A wallet may refresh only the recent blockhash of the non-economic Kamino metadata setup message.
-export function loopSetupMessageMatchesIgnoringBlockhash(expectedBytes, candidateBytes, metadata) {
+export function loopSetupMessageMatchesIgnoringBlockhash(
+  expectedBytes: ReadonlyUint8Array,
+  candidateBytes: ReadonlyUint8Array,
+  metadata: Metadata,
+) {
   // Loop open/close: only Phantom's appended read-only Lighthouse assertions, as for swaps. Appended, they leave the
   // flash loan's instruction indexes alone.
   if (metadata?.kind !== 'loop-setup') return messageMatchesWithLighthouse(expectedBytes, candidateBytes)
@@ -88,18 +130,18 @@ export function loopSetupMessageMatchesIgnoringBlockhash(expectedBytes, candidat
     const decode = getCompiledTransactionMessageDecoder()
     const expected = decode.decode(expectedBytes)
     const candidate = decode.decode(candidateBytes)
-    const accountKeys = (message) => message.staticAccounts.map(String)
-    const lookups = (message) =>
+    const accountKeys = (message: Message) => message.staticAccounts.map(String)
+    const lookups = (message: Message) =>
       (message.addressTableLookups ?? []).map((item) => ({
         address: String(item.lookupTableAddress),
         writable: [...(item.writableIndexes ?? item.writableIndices ?? [])],
         readonly: [...(item.readonlyIndexes ?? item.readableIndices ?? [])],
       }))
-    const instructions = (message) =>
+    const instructions = (message: { instructions?: readonly Instruction[] }) =>
       (message.instructions ?? []).map((item) => ({
         programIndex: item.programAddressIndex,
         accounts: [...(item.accountIndices ?? [])],
-        data: Buffer.from(item.data ?? []).toString('hex'),
+        data: Buffer.from((item.data as Uint8Array) ?? []).toString('hex'),
       }))
     return (
       expected.version === candidate.version &&
@@ -113,7 +155,7 @@ export function loopSetupMessageMatchesIgnoringBlockhash(expectedBytes, candidat
   }
 }
 
-function sameBytes(left, right) {
+function sameBytes(left: unknown, right: unknown) {
   return (
     left instanceof Uint8Array &&
     right instanceof Uint8Array &&
@@ -122,7 +164,7 @@ function sameBytes(left, right) {
   )
 }
 
-function lookupTables(message) {
+function lookupTables(message: Message) {
   return (message.addressTableLookups ?? []).map((lookup) => ({
     address: String(lookup.lookupTableAddress),
     writable: [...(lookup.writableIndexes ?? lookup.writableIndices ?? [])],
@@ -131,7 +173,7 @@ function lookupTables(message) {
 }
 
 // Wallets recompile lookups too (Phantom reorders a table's indexes): compare each table's writable and readonly index sets.
-const sortedLookupTables = (message) =>
+const sortedLookupTables = (message: Message) =>
   lookupTables(message)
     .map((t) => ({
       ...t,
@@ -140,7 +182,7 @@ const sortedLookupTables = (message) =>
     }))
     .sort((a, b) => (a.address < b.address ? -1 : a.address > b.address ? 1 : 0))
 
-function validStaticRoles(message) {
+function validStaticRoles(message: Message) {
   const { staticAccounts, header } = message
   const { numSignerAccounts, numReadonlySignerAccounts, numReadonlyNonSignerAccounts } = header
   if (
@@ -156,7 +198,7 @@ function validStaticRoles(message) {
   const writableSignerEnd = numSignerAccounts - numReadonlySignerAccounts
   const writableNonSignerEnd = staticAccounts.length - numReadonlyNonSignerAccounts
   // A message lists its accounts in this order: writable signers, readonly signers, writable, readonly.
-  const role = (index) => {
+  const role = (index: number) => {
     if (index < writableSignerEnd) return 'writable-signer'
     if (index < numSignerAccounts) return 'readonly-signer'
     if (index < writableNonSignerEnd) return 'writable'
@@ -165,10 +207,10 @@ function validStaticRoles(message) {
   return new Map(staticAccounts.map((account, index) => [String(account), role(index)]))
 }
 
-function loadedAccountKeys(message) {
+function loadedAccountKeys(message: Message) {
   const lookups = lookupTables(message)
-  const writable = []
-  const readonly = []
+  const writable: string[] = []
+  const readonly: string[] = []
   for (const lookup of lookups) {
     for (const index of lookup.writable) writable.push(`lookup:${lookup.address}:${index}`)
   }
@@ -178,11 +220,11 @@ function loadedAccountKeys(message) {
   return [...writable, ...readonly]
 }
 
-function messageAccountKeys(message) {
+function messageAccountKeys(message: Message) {
   return [...message.staticAccounts.map((key) => `static:${String(key)}`), ...loadedAccountKeys(message)]
 }
 
-function instructionMatches(left, leftKeys, right, rightKeys) {
+function instructionMatches(left: Instruction, leftKeys: string[], right: Instruction, rightKeys: string[]) {
   const leftProgram = leftKeys[left.programAddressIndex]
   const rightProgram = rightKeys[right.programAddressIndex]
   const leftAccounts = left.accountIndices ?? []
@@ -198,7 +240,7 @@ function instructionMatches(left, leftKeys, right, rightKeys) {
   )
 }
 
-function isReadOnlyLighthouseAssertion(instruction, accountKeys) {
+function isReadOnlyLighthouseAssertion(instruction: Instruction, accountKeys: string[]) {
   const data = instruction.data
   // data[0] is the variant; the log level that follows only changes what the assertion logs (Phantom uses 4).
   if (!(data instanceof Uint8Array) || data.length < 3) return false
@@ -212,7 +254,11 @@ function isReadOnlyLighthouseAssertion(instruction, accountKeys) {
 }
 
 // Phantom appends Lighthouse guard instructions when signing: only appended read-only assertions are allowed.
-export function messageMatchesWithLighthouse(originalBytes, candidateBytes, { ignoreLifetimeToken = false } = {}) {
+export function messageMatchesWithLighthouse(
+  originalBytes: ReadonlyUint8Array,
+  candidateBytes: ReadonlyUint8Array,
+  { ignoreLifetimeToken = false }: { ignoreLifetimeToken?: boolean } = {},
+) {
   let original, candidate
   try {
     const decode = getCompiledTransactionMessageDecoder().decode
@@ -278,7 +324,7 @@ export function messageMatchesWithLighthouse(originalBytes, candidateBytes, { ig
   return true
 }
 
-export function transactionMessageBytesFromBase64(transactionBase64) {
+export function transactionMessageBytesFromBase64(transactionBase64: unknown) {
   if (typeof transactionBase64 !== 'string' || !transactionBase64 || transactionBase64.length > 100_000) {
     throw new TransactionIntentError('Invalid built transaction.')
   }
@@ -292,7 +338,7 @@ export function transactionMessageBytesFromBase64(transactionBase64) {
   }
 }
 
-function validateLendingBuildMetadata(metadata) {
+function validateLendingBuildMetadata(metadata: Metadata | undefined) {
   if (
     !metadata ||
     typeof metadata !== 'object' ||
@@ -323,7 +369,7 @@ function validateLendingBuildMetadata(metadata) {
 }
 
 // For the log: only public message structure (accounts, programs, data).
-function messageSummary(bytes) {
+function messageSummary(bytes: ReadonlyUint8Array) {
   try {
     const message = getCompiledTransactionMessageDecoder().decode(bytes)
     const keys = message.staticAccounts.map(String)
@@ -348,7 +394,7 @@ export function createSwapIntentStore({
   now = Date.now,
   idFactory = randomUUID,
   messageMatcher = null,
-} = {}) {
+}: StoreOptions = {}): IntentStore {
   if (
     !Number.isSafeInteger(ttlMs) ||
     ttlMs <= 0 ||
@@ -359,12 +405,12 @@ export function createSwapIntentStore({
     (messageMatcher != null && typeof messageMatcher !== 'function')
   )
     throw new TypeError('Invalid transaction intent store settings.')
-  const intents = new Map()
-  function prune(at) {
+  const intents = new Map<string, Intent & { digest: Buffer; messageBytes: ReadonlyUint8Array | null }>()
+  function prune(at: number) {
     for (const [id, intent] of intents) if (at >= intent.expiresAt) intents.delete(id)
   }
   return {
-    issue({ wallet, messageBytes, metadata = null, expiresAt = Infinity } = {}) {
+    issue({ wallet, messageBytes, metadata = null, expiresAt = Infinity }: IntentInput = {}) {
       const at = now()
       if (!Number.isFinite(at)) throw new TransactionIntentError('Invalid transaction intent clock.')
       if (typeof wallet !== 'string' || !isAddress(wallet))
@@ -372,7 +418,7 @@ export function createSwapIntentStore({
       if (expiresAt !== Infinity && (!Number.isFinite(expiresAt) || expiresAt <= at))
         throw new TransactionIntentError('Transaction intent quote has expired.')
       const digest = messageDigest(messageBytes)
-      let safeMetadata
+      let safeMetadata: Metadata
       try {
         safeMetadata = clone(metadata)
       } catch {
@@ -382,7 +428,7 @@ export function createSwapIntentStore({
         throw new TransactionIntentError('Invalid transaction intent metadata.')
       }
       prune(at)
-      while (intents.size >= maxEntries) intents.delete(intents.keys().next().value)
+      while (intents.size >= maxEntries) intents.delete(intents.keys().next().value!)
       const id = idFactory()
       if (typeof id !== 'string' || !id || intents.has(id))
         throw new TransactionIntentError('Could not create a unique transaction intent.')
@@ -390,7 +436,7 @@ export function createSwapIntentStore({
         id,
         wallet,
         digest,
-        messageBytes: messageMatcher ? Uint8Array.from(messageBytes) : null,
+        messageBytes: messageMatcher ? Uint8Array.from(messageBytes!) : null,
         expiresAt: Math.min(at + ttlMs, expiresAt),
         metadata: safeMetadata,
       }
@@ -414,7 +460,7 @@ export function createSwapIntentStore({
       let normalizedMatch = false
       if (!exactMatch && messageMatcher) {
         try {
-          normalizedMatch = messageMatcher(intent.messageBytes, messageBytes, intent.metadata) === true
+          normalizedMatch = messageMatcher(intent.messageBytes!, messageBytes, intent.metadata) === true
         } catch {
           normalizedMatch = false
         }
@@ -439,10 +485,10 @@ export function createSwapIntentStore({
   }
 }
 
-export function createLendingTransactionIntentStore(options = {}) {
+export function createLendingTransactionIntentStore(options: StoreOptions = {}): IntentStore {
   const store = createSwapIntentStore({ ...options, messageMatcher: messageMatchesWithLighthouse })
   return {
-    issue(input = {}) {
+    issue(input: IntentInput = {}) {
       validateLendingBuildMetadata(input.metadata)
       return store.issue(input)
     },
@@ -457,10 +503,10 @@ export function createLendingTransactionIntentStore(options = {}) {
   }
 }
 
-export function createBorrowerFlowIntentStore(options = {}) {
+export function createBorrowerFlowIntentStore(options: StoreOptions = {}): IntentStore {
   const store = createSwapIntentStore(options)
   return {
-    issue(input = {}) {
+    issue(input: IntentInput = {}) {
       validateBorrowerFlowMetadata(input.metadata)
       return store.issue(input)
     },

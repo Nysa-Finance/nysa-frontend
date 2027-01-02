@@ -34,7 +34,7 @@ export function localForkProgramEvidenceReady() {
 }
 
 export async function localIntentAuthorized(
-  intent: { wallet?: string; metadata?: Record<string, any> } | null | undefined,
+  intent: { wallet?: string; metadata?: Record<string, any> | null } | null | undefined,
 ) {
   if (!localForkProgramEvidenceReady() || !isLocalWallet(intent?.wallet)) return false
   const metadata = intent?.metadata ?? {}

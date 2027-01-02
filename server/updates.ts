@@ -203,7 +203,7 @@ const RESERVES = new Map(LIVE.flatMap((m) => Object.entries(m.reserves).map(([id
 function transfers(ixs: readonly Instruction[], keys: string[], b58: Base58Encoder) {
   const out: Transfer[] = []
   for (const ix of ixs) {
-    if (!(TOKEN_PROGRAMS as ReadonlySet<string>).has(keys[ix.programIdIndex])) continue
+    if (!TOKEN_PROGRAMS.has(keys[ix.programIdIndex])) continue
     const data = Buffer.from(b58.encode(ix.data))
     const accounts = ix.accounts.map((i) => keys[i])
     // Transfer: source, destination, …  TransferChecked: source, mint, destination, …  Both carry the amount at byte 1.

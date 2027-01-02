@@ -1,15 +1,44 @@
-// @ts-nocheck
-import { AccountRole, address, fetchEncodedAccount, getBase58Decoder } from '@solana/kit'
-import { MARKETS, TOKENS, swapTokens } from '../shared/config.ts'
+import { AccountRole, address, fetchEncodedAccount, getBase58Decoder, type Address } from '@solana/kit'
+import { MARKETS, TOKENS, swapTokens, type Token } from '../shared/config.ts'
 import { calculateSwapFeeBaseUnits } from '../shared/swap-fees.ts'
 import { APPROVED_PROGRAMS, evaluateProgramPolicy, ROUTE_PROGRAM_IDS_BY_LABEL } from './program-policy.ts'
 import { AccountState, getTokenDecoder } from '@solana-program/token'
 import { TOKEN_PROGRAMS } from './account.ts'
 import { rpc } from './rpc.ts'
 
+export type ProviderInstruction = {
+  programAddress: Address
+  accounts: { address: Address; role: AccountRole }[]
+  data: Uint8Array
+}
+// One leg of Jupiter's route, as it answers.
+export type RouteLeg = {
+  swapInfo: {
+    label: string
+    inputMint: string
+    outputMint: string
+    inAmount: string
+    outAmount: string
+    ammKey?: string
+    programId?: string | null
+  }
+  bps: number
+  percent?: number
+}
+export type SwapFee = {
+  bps: number
+  mint: string | null
+  basisMint: string | null
+  basisAmountBaseUnits: string
+  amountBaseUnits: string
+  providerReported: boolean
+  routeDeltaVerified: boolean
+}
+export type SwapBuild = Awaited<ReturnType<typeof buildSwap>>
+
 // Nysa's swap fee in basis points (NYSA_FEE_BPS). Empty or 0 = no fee: no fee account is passed to Jupiter and no
 // fee checks run. Capped at 100 (1%).
-export function feeBpsFromEnv(value) {
+export function feeBpsFromEnv(value: string | null | undefined) {
   if (value == null || String(value).trim() === '') return 0
   const bps = Number(value)
   if (!Number.isSafeInteger(bps) || bps < 0 || bps > 100)
@@ -30,6 +59,12 @@ export function createKeylessRateLimiter({
   maxWaitMs = KEYLESS_PROVIDER_MAX_WAIT_MS,
   now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}: {
+  intervalMs?: number
+  maxPending?: number
+  maxWaitMs?: number
+  now?: () => number
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<unknown>
 } = {}) {
   if (
     !Number.isSafeInteger(intervalMs) ||
@@ -45,7 +80,7 @@ export function createKeylessRateLimiter({
   }
   let nextAllowedAt = 0
   let pending = 0
-  return async function waitForKeylessProvider(signal) {
+  return async function waitForKeylessProvider(signal?: AbortSignal) {
     if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
     const current = now()
     if (!Number.isFinite(current)) throw new TypeError('Invalid keyless provider clock.')
@@ -59,27 +94,32 @@ export function createKeylessRateLimiter({
     nextAllowedAt = scheduledAt + intervalMs
     if (waitMs === 0) return
     pending++
-    let onAbort
+    let onAbort: (() => void) | undefined
     try {
       if (!signal) await sleep(waitMs)
       else {
         const aborted = new Promise((_, reject) => {
           onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
-          signal.addEventListener('abort', onAbort, { once: true })
+          signal.addEventListener('abort', onAbort!, { once: true })
         })
         await Promise.race([sleep(waitMs, signal), aborted])
       }
     } finally {
-      if (onAbort) signal.removeEventListener('abort', onAbort)
+      if (onAbort) signal!.removeEventListener('abort', onAbort)
       pending--
     }
   }
 }
 const waitForKeylessProvider = createKeylessRateLimiter()
 
-export class SwapError extends Error {}
+export class SwapError extends Error {
+  declare code?: string
+  declare status?: number // the HTTP status to answer with, when it isn't 502
+}
 
-export function inspectFeeTokenAccount(account) {
+export function inspectFeeTokenAccount(
+  account: { exists?: boolean; data?: Uint8Array; programAddress?: unknown } | null | undefined,
+) {
   if (
     !account?.exists ||
     !account.data ||
@@ -96,7 +136,7 @@ export function inspectFeeTokenAccount(account) {
   }
 }
 
-async function readFeeTokenAccount(feeAccount) {
+async function readFeeTokenAccount(feeAccount: string) {
   if (!rpc) return null
   try {
     return inspectFeeTokenAccount(await fetchEncodedAccount(rpc, address(feeAccount), { commitment: 'confirmed' }))
@@ -105,10 +145,11 @@ async function readFeeTokenAccount(feeAccount) {
   }
 }
 
-export const feeAccountEnv = (token) => `SWAP_FEE_ACCOUNT_${token.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
+export const feeAccountEnv = (token: Pick<Token, 'name'>) =>
+  `SWAP_FEE_ACCOUNT_${token.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
 
 // With no fee there is nothing to configure: every pair token resolves, with no account.
-export function configuredFeeAccountForMint(mint) {
+export function configuredFeeAccountForMint(mint: string): { account: string | null; mint: string } | null {
   const token = Object.values(TOKENS).find((candidate) => candidate.mint === mint)
   if (token && !FEE_BPS) return { account: null, mint }
   const account = token ? process.env[feeAccountEnv(token)] : null
@@ -119,7 +160,7 @@ export const swapFeeAccountsConfigured = () =>
   !FEE_BPS ||
   (swapTokens.every((t) => configuredFeeAccountForMint(t.mint)) && !!process.env.SWAP_FEE_TREASURY_AUTHORITY)
 
-const safeAddress = (value, label) => {
+const safeAddress = (value: unknown, label: string) => {
   if (typeof value !== 'string' || !value) throw new SwapError(`Invalid ${label}.`)
   try {
     return address(value)
@@ -128,12 +169,12 @@ const safeAddress = (value, label) => {
   }
 }
 
-function positiveIntegerString(value, label) {
+function positiveIntegerString(value: unknown, label: string) {
   if (typeof value !== 'string' || !/^\d+$/.test(value) || BigInt(value) <= 0n) throw new SwapError(`Invalid ${label}.`)
   return value
 }
 
-function sumRouteAmount(routePlan, field, mint) {
+function sumRouteAmount(routePlan: RouteLeg[], field: 'inAmount' | 'outAmount', mint: string) {
   const amount = routePlan.reduce((total, leg) => {
     if (leg?.swapInfo?.[field === 'inAmount' ? 'inputMint' : 'outputMint'] !== mint) return total
     const value = leg.swapInfo[field]
@@ -145,7 +186,7 @@ function sumRouteAmount(routePlan, field, mint) {
   return amount
 }
 
-function instructionFromApi(ix) {
+function instructionFromApi(ix: any): ProviderInstruction {
   if (
     !ix ||
     typeof ix !== 'object' ||
@@ -156,7 +197,7 @@ function instructionFromApi(ix) {
     throw new SwapError('Swap provider returned an invalid instruction.')
   }
   const programAddress = safeAddress(ix.programId, 'provider program address')
-  const accounts = ix.accounts.map((account) => {
+  const accounts = ix.accounts.map((account: any) => {
     if (typeof account?.isSigner !== 'boolean' || typeof account?.isWritable !== 'boolean')
       throw new SwapError('Swap provider returned invalid instruction accounts.')
     const role = account.isSigner
@@ -171,7 +212,7 @@ function instructionFromApi(ix) {
   return { programAddress, accounts, data: Uint8Array.from(Buffer.from(ix.data, 'base64')) }
 }
 
-function providerInstructions(body) {
+function providerInstructions(body: any) {
   const groups = [
     'computeBudgetInstructions',
     'setupInstructions',
@@ -187,11 +228,13 @@ function providerInstructions(body) {
   ) {
     throw new SwapError('Swap provider returned an incomplete route.')
   }
-  const computeBudgetInstructions = (body.computeBudgetInstructions ?? []).map(instructionFromApi)
-  const setupInstructions = (body.setupInstructions ?? []).map(instructionFromApi)
+  const computeBudgetInstructions: ProviderInstruction[] = (body.computeBudgetInstructions ?? []).map(
+    instructionFromApi,
+  )
+  const setupInstructions: ProviderInstruction[] = (body.setupInstructions ?? []).map(instructionFromApi)
   const swapInstruction = instructionFromApi(body.swapInstruction)
   const cleanupInstruction = body.cleanupInstruction == null ? null : instructionFromApi(body.cleanupInstruction)
-  const otherInstructions = (body.otherInstructions ?? []).map(instructionFromApi)
+  const otherInstructions: ProviderInstruction[] = (body.otherInstructions ?? []).map(instructionFromApi)
   const tipInstruction = body.tipInstruction == null ? null : instructionFromApi(body.tipInstruction)
   const raw = [
     ...computeBudgetInstructions,
@@ -224,12 +267,12 @@ function providerInstructions(body) {
   }
 }
 
-function routePrograms(routePlan, mapping) {
+function routePrograms(routePlan: RouteLeg[], mapping: Record<string, readonly string[]>) {
   if (!Array.isArray(routePlan) || routePlan.length === 0 || routePlan.length > MAX_ROUTE_LEGS)
     throw new SwapError('Swap provider returned an invalid route.')
-  const labels = new Set()
-  const ids = new Set()
-  const byLabel = {}
+  const labels = new Set<string>()
+  const ids = new Set<string>()
+  const byLabel: Record<string, Set<string>> = {}
   for (const leg of routePlan) {
     const info = leg?.swapInfo
     if (typeof info?.label !== 'string' || !info.label.trim())
@@ -258,24 +301,41 @@ function routePrograms(routePlan, mapping) {
   }
 }
 
-function verifiedBlockhash(body) {
+function verifiedBlockhash(body: any) {
   const value = body.blockhashWithMetadata
   if (value == null) return null
   if (
     !Array.isArray(value.blockhash) ||
     value.blockhash.length !== 32 ||
-    value.blockhash.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255) ||
+    value.blockhash.some(
+      (byte: unknown) => !Number.isInteger(byte) || (byte as number) < 0 || (byte as number) > 255,
+    ) ||
     !Number.isSafeInteger(value.lastValidBlockHeight) ||
     value.lastValidBlockHeight <= 0
   )
     throw new SwapError('Swap provider returned invalid blockhash metadata.')
   return {
-    blockhash: getBase58Decoder().decode(Uint8Array.from(value.blockhash)),
-    lastValidBlockHeight: value.lastValidBlockHeight,
+    blockhash: getBase58Decoder().decode(Uint8Array.from(value.blockhash as number[])),
+    lastValidBlockHeight: value.lastValidBlockHeight as number,
   }
 }
 
-function validateFee(body, { inputMint, outputMint, inputAmount, feeAccountMint, routePlan }) {
+function validateFee(
+  body: any,
+  {
+    inputMint,
+    outputMint,
+    inputAmount,
+    feeAccountMint,
+    routePlan,
+  }: {
+    inputMint: string
+    outputMint: string
+    inputAmount: string
+    feeAccountMint?: string | null
+    routePlan: RouteLeg[]
+  },
+): { fee: SwapFee; providerReported: boolean } {
   if (!FEE_BPS) {
     // No fee: the route must spend the whole input and its output must be the reported output.
     const routeOutput = sumRouteAmount(routePlan, 'outAmount', outputMint)
@@ -328,8 +388,8 @@ function validateFee(body, { inputMint, outputMint, inputAmount, feeAccountMint,
   return {
     fee: {
       bps: FEE_BPS,
-      mint: feeAccountMint,
-      basisMint: feeAccountMint,
+      mint: feeAccountMint!,
+      basisMint: feeAccountMint!,
       basisAmountBaseUnits: String(basisAmount),
       amountBaseUnits: String(expectedAmount),
       providerReported: providerMetadata,
@@ -341,26 +401,49 @@ function validateFee(body, { inputMint, outputMint, inputAmount, feeAccountMint,
 
 // V2's `platformFeeBps` and fee account are provider-native, so no separate Nysa SPL transfer is inserted. The
 // result is executable only after fee-account ownership, simulated fee deltas and the approved program list pass.
-export async function buildSwap({
-  inputMint,
-  outputMint,
-  inputAmountBaseUnits,
-  wallet,
-  feeAccount,
-  feeAccountMint,
-  slippageBps = MAX_SLIPPAGE_BPS,
-  providerApiKey = process.env.JUPITER_API_KEY,
-  keylessRateLimiter = waitForKeylessProvider,
-  signal,
-  apiBaseUrl = 'https://api.jup.ag',
-  fetcher = fetch,
-  approvedPrograms = APPROVED_PROGRAMS,
-  routeProgramIdsByLabel = ROUTE_PROGRAM_IDS_BY_LABEL,
-  feeAccountAuthority = process.env.SWAP_FEE_TREASURY_AUTHORITY,
-  feeAccountVerifier = readFeeTokenAccount,
-  feeBalanceDeltaVerified = false,
-  now = Date.now,
-} = {}) {
+type FeeAccount = { mint: string; authority: string; tokenProgram: string; initialized: boolean }
+type BuildSwapInput = {
+  inputMint: string
+  outputMint: string
+  inputAmountBaseUnits: string
+  wallet: string
+  feeAccount?: string | null // with a fee only
+  feeAccountMint?: string | null
+  slippageBps?: number
+  providerApiKey?: string
+  keylessRateLimiter?: (signal?: AbortSignal) => Promise<void>
+  signal?: AbortSignal
+  apiBaseUrl?: string
+  fetcher?: typeof fetch
+  approvedPrograms?: Set<string>
+  routeProgramIdsByLabel?: Record<string, readonly string[]>
+  feeAccountAuthority?: string
+  feeAccountVerifier?: ((feeAccount: string) => Promise<FeeAccount | null>) | null
+  feeBalanceDeltaVerified?: boolean
+  now?: () => number
+}
+export async function buildSwap(
+  {
+    inputMint,
+    outputMint,
+    inputAmountBaseUnits,
+    wallet,
+    feeAccount,
+    feeAccountMint,
+    slippageBps = MAX_SLIPPAGE_BPS,
+    providerApiKey = process.env.JUPITER_API_KEY,
+    keylessRateLimiter = waitForKeylessProvider,
+    signal,
+    apiBaseUrl = 'https://api.jup.ag',
+    fetcher = fetch,
+    approvedPrograms = APPROVED_PROGRAMS,
+    routeProgramIdsByLabel = ROUTE_PROGRAM_IDS_BY_LABEL,
+    feeAccountAuthority = process.env.SWAP_FEE_TREASURY_AUTHORITY,
+    feeAccountVerifier = readFeeTokenAccount,
+    feeBalanceDeltaVerified = false,
+    now = Date.now,
+  }: BuildSwapInput = {} as BuildSwapInput,
+) {
   safeAddress(inputMint, 'input mint')
   safeAddress(outputMint, 'output mint')
   safeAddress(wallet, 'wallet address')
@@ -392,15 +475,15 @@ export async function buildSwap({
     transactionVersion: '0',
     // Only the reviewed DEXes: otherwise Jupiter may pick one (e.g. JupLend AMM for sUSDai) that the validator then refuses.
     dexes: Object.keys(routeProgramIdsByLabel).join(','),
-  }).toString()
-  const headers = providerApiKey ? { 'x-api-key': providerApiKey } : {}
+  } as Record<string, string>).toString()
+  const headers: Record<string, string> = providerApiKey ? { 'x-api-key': providerApiKey } : {}
   const timeoutSignal = AbortSignal.timeout(10_000)
   const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
-  let response
+  let response: Response
   try {
     if (!providerApiKey) await keylessRateLimiter(requestSignal)
     response = await fetcher(endpoint, { headers, signal: requestSignal })
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code === 'KEYLESS_PROVIDER_BUSY') throw new SwapError('Swap provider is busy; try again shortly.')
     if (requestSignal.aborted) throw new SwapError('Swap provider request was cancelled or timed out.')
     throw new SwapError('Swap provider is temporarily unavailable.')
@@ -409,7 +492,7 @@ export async function buildSwap({
   if (response?.status === 400 && /liquidity|route/i.test((await response.json().catch(() => null))?.error))
     throw Object.assign(new SwapError('Not enough liquidity for this amount. Try a smaller one.'), { status: 400 })
   if (!response?.ok) throw new SwapError('Swap provider is temporarily unavailable.')
-  let body
+  let body: any // checked field by field below
   try {
     body = await response.json()
   } catch {
@@ -435,13 +518,13 @@ export async function buildSwap({
   ) {
     throw new SwapError('Swap provider returned a minimum output inconsistent with encoded Jupiter slippage.')
   }
-  const routePlan = body.routePlan
+  const routePlan: RouteLeg[] = body.routePlan
   const fee = validateFee(body, { inputMint, outputMint, inputAmount, feeAccountMint, routePlan })
   const route = routePrograms(routePlan, routeProgramIdsByLabel)
-  let feeAccountInfo = null
+  let feeAccountInfo: FeeAccount | null = null
   if (FEE_BPS && typeof feeAccountVerifier === 'function') {
     try {
-      feeAccountInfo = await feeAccountVerifier(feeAccount)
+      feeAccountInfo = await feeAccountVerifier(feeAccount!)
     } catch {
       feeAccountInfo = null
     }
@@ -513,7 +596,7 @@ export async function buildSwap({
   }
 }
 
-function feeVerificationReason(mintVerified, balanceDeltaVerified, providerReported) {
+function feeVerificationReason(mintVerified: boolean, balanceDeltaVerified: boolean, providerReported: boolean) {
   if (!mintVerified) return 'Configured fee-account mint has not been verified from the token account.'
   if (!balanceDeltaVerified) return 'Atomic fee-account balance delta has not been verified by transaction simulation.'
   if (providerReported) return null

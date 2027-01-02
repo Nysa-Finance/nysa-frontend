@@ -60,7 +60,7 @@ const estimated = await estimateSwapCosts(
   {
     getFeeForMessage: () => ({ send: async () => ({ value: 505_000n }) }),
     getMinimumBalanceForRentExemption: () => ({ send: async () => ({ value: 2_039_280 }) }),
-  },
+  } as any,
 )
 assert.deepEqual(estimated, {
   status: 'known',
@@ -83,7 +83,7 @@ const costs = await estimateSwapCosts(
     ],
   },
   { messageBytes: new Uint8Array() },
-  { getFeeForMessage: () => ({ send: async () => ({ value: 6283n }) }) },
+  { getFeeForMessage: () => ({ send: async () => ({ value: 6283n }) }) } as any,
 )
 assert.equal(costs.priorityFeeLamports, '642', 'one route instruction: 3207 * 200k / 1e6 = 641.4, rounded up')
 assert.equal(costs.baseNetworkFeeLamports, '5641')
