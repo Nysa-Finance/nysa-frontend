@@ -164,7 +164,7 @@ const FAQ = [
   <!-- The explicit roles repeat the tags on purpose: with display: grid Safari can drop a table's semantics. -->
   <template v-else>
     <section>
-      <h2 id="sentry-markets" class="n-h2">Market exposure</h2>
+      <h2 id="sentry-markets" class="n-h2 st">Market exposure<StatusDot :status="seen(data.markets.status)" word /></h2>
       <div class="n-table">
         <table role="table" aria-labelledby="sentry-markets">
           <thead>
@@ -184,9 +184,8 @@ const FAQ = [
           </thead>
           <tbody>
             <tr v-for="m in data.markets.rows" :key="m.market" class="n-tr m-grid" role="row">
-              <th class="n-cell n-asset head" scope="row" role="rowheader" :abbr="m.name">
-                <TokenIcon :token="tok(m.collateral[0]) ?? { name: m.name }" size="sm" />{{ m.name
-                }}<StatusDot :status="seen(m.status)" class="dot" />
+              <th class="n-cell n-asset head" scope="row" role="rowheader">
+                <TokenIcon :token="tok(m.collateral[0]) ?? { name: m.name }" size="sm" />{{ m.name }}
               </th>
               <td v-for="[k, label, text] in MARKET_CHECKS" :key="k" class="n-cell" role="cell">
                 <span class="lab"
@@ -488,9 +487,6 @@ section {
   }
   .head {
     justify-content: flex-start !important;
-  }
-  .head .dot {
-    margin-left: auto;
   }
   .two .n-tr {
     min-height: 0;
