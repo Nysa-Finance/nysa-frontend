@@ -8,7 +8,7 @@ export const LOOP_POSITION_MARKET_IDS = Object.freeze(LOOPS.map((loop) => loop.m
 export const LOOP_ACK_POLICY_VERSION = 'nysa-loop-ack-v1'
 const SNAPSHOT_MAX_AGE_MS = 60_000
 
-type Reason = { code: string; message: string }
+export type Reason = { code: string; message: string }
 // What these checks read from the market snapshot.
 type ReserveRates = {
   supplyAPR?: number
@@ -40,7 +40,7 @@ export function evaluateLoopActionReadiness({
   strategy?: {
     enabled?: boolean
     unavailableReasons?: Reason[]
-    carry?: { requiresAcknowledgement?: boolean } | null
+    carry?: { estimatedCarryPct?: string | null; requiresAcknowledgement?: boolean } | null
   } | null
   routeReadiness?: { executionEnabled?: boolean; unavailableReasons?: Reason[] } | null
   positionId?: string | null

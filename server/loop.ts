@@ -1,8 +1,17 @@
-// @ts-nocheck
 import { createHash } from 'node:crypto'
 import Decimal from 'decimal.js'
-import { address, createNoopSigner, none, some } from '@solana/kit'
-import { fetchAddressLookupTable } from '@solana-program/address-lookup-table'
+import {
+  address,
+  createNoopSigner,
+  none,
+  some,
+  type Account,
+  type Address,
+  type Instruction,
+  type Option,
+  type TransactionSigner,
+} from '@solana/kit'
+import { fetchAddressLookupTable, type AddressLookupTable } from '@solana-program/address-lookup-table'
 import {
   getDepositWithLeverageIxs,
   getDepositWithLeverageSwapInputs,
@@ -14,26 +23,186 @@ import {
   PROGRAM_ID,
   UserMetadata,
   ObligationTypeTag,
+  type DepositLeverageCalcsResult,
+  type DepositWithLeverageProps,
+  type FlashBorrowType,
+  type KaminoMarket,
+  type KaminoReserve,
+  type LedgerInstant,
+  type SwapQuote,
+  type WithdrawWithLeverageProps,
+  type WithdrawWithLeverageSwapInputsProps,
 } from '@kamino-finance/klend-sdk'
 import { DEFAULT_LOOP_LIMITS, loopExposure, projectedLtvLimitPct } from '../shared/loop-policy.ts'
-import { TOKENS, loopByMarket, loopMarket } from '../shared/config.ts'
+import { TOKENS, loopByMarket, loopMarket, type Token } from '../shared/config.ts'
 import { parseBaseUnits } from '../shared/swap-fees.ts'
-import { buildSwap, configuredFeeAccountForMint, FEE_BPS } from './swap.ts'
+import { buildSwap, configuredFeeAccountForMint, FEE_BPS, type SwapBuild, type SwapFee } from './swap.ts'
 import { rpc } from './rpc.ts'
 import { getLive, reserveOf, refreshMarketForExecution, obligationByWallet } from './market.ts'
 import { ataOf } from './account.ts'
 import { simulateAtomicTransaction } from './tx.ts'
 import { validateProviderSwapInstructions } from './swap-execution.ts'
 import { composeAtomicOpenInstructions } from './loop-composition.ts'
-import { LOOP_ACK_POLICY_VERSION } from './strategy.ts'
-import { loopMarketRiskStillCurrent } from './loop-preview-validation.ts'
+import { LOOP_ACK_POLICY_VERSION, type Reason } from './strategy.ts'
+import { loopMarketRiskStillCurrent, type Carry } from './loop-preview-validation.ts'
+import type { Snapshot } from './market.ts'
+
+// A Jupiter route, marked once the shared validator has accepted it.
+export type LoopRoute = SwapBuild & { compositionValidated?: boolean }
+type RouteValidator = typeof validateProviderSwapInstructions
+type RouteVerifier = (route: LoopRoute) => Promise<boolean>
+type Mints = { collateral: string; debt: string }
+type TokenAccount = { account: string; mint: string }
+type FeeEvent = TokenAccount & { amountBaseUnits: string; bps: number }
+type TokenDelta = TokenAccount & { deltaBaseUnits: string }
+type MarketRisk = ReturnType<typeof loopSdkMarketRisk>
+type LoopContext = ReturnType<typeof loopContext>
+
+type Callbacks = ReturnType<typeof createKaminoSwapCallbacks>
+type LoopCallbacks = Pick<Callbacks, 'quoter' | 'swapper'> & Partial<Callbacks>
+// Kamino's inputs; the quote and swap callbacks are added when its builder is called.
+type OpenInputs = Omit<DepositWithLeverageProps<LoopRoute>, 'quoter' | 'swapper'>
+type CloseInputs = Omit<WithdrawWithLeverageProps<LoopRoute>, 'quoter' | 'swapper' | 'referrer'> & {
+  referrer?: Option<Address>
+}
+type OpenBuilder = typeof getDepositWithLeverageIxs<LoopRoute>
+type CloseBuilder = typeof getWithdrawWithLeverageIxs<LoopRoute>
+
+type LoopStrategy = { id?: string; enabled?: boolean; unavailableReasons?: Reason[]; carry?: Carry | null }
+type RiskInputs = {
+  slippageBps: number
+  priceImpactPct: number
+  quoteAgeSeconds: number
+  oracleAgeSeconds: number
+  oracleHeartbeatSeconds: number
+}
+// Amounts and ratios in tokens, as Kamino's SDK returns them.
+type SdkPosition = {
+  collateralMint: string
+  collateralDecimals?: number
+  collateralAmount: unknown
+  collateralPriceUsd: unknown
+  liabilityMint: string
+  liabilityDecimals?: number
+  debtBorrowAmount: unknown
+  borrowFeeRatio?: unknown
+  liabilityPriceUsd: unknown
+  flashBorrowAmount?: unknown
+  flashFeeRatio?: unknown
+}
+type Cost = {
+  action: string
+  mint: string | null
+  amount?: string
+  amountBaseUnits?: string | null
+  bps?: number | null
+  usd: number | null
+}
+
+// What a preview keeps on the server for the build that follows it.
+export type ApplicationContext = {
+  wallet: string
+  marketId: string
+  fundingAmount: string
+  fundingBaseUnits: string
+  leverage: number
+  leverageQuote: LoopRoute
+  callbacks: LoopCallbacks
+}
+export type LoopPreview = ReturnType<typeof buildLoopPreview> & {
+  quoteStatus: string
+  quoteError?: string
+  quoteAt?: number
+  sdk?: {
+    marketRisk: MarketRisk
+    flashBorrowFee: string
+    collateralToDeposit: string
+    debtToBorrow: string
+    leverageSwapInputBaseUnits: string
+    leverageSwapMinimumOutputBaseUnits: string | null
+  }
+  borrowCapacity?: number
+}
+type OpenPreview = Pick<LoopPreview, 'sdk'> & {
+  marketId: string
+  limits?: Partial<LoopPreview['limits']>
+  applicationContext?: ApplicationContext | null
+}
+
+// An open Multiply position, as the account reads it (positions.ts).
+export type LoopPosition = {
+  id?: string
+  wallet?: string
+  market: { id?: string }
+  obligation: { type: string; address: string }
+}
+
+// What the simulation of a built loop is checked against.
+type PositionContext = {
+  kind: 'loop-open' | 'loop-close'
+  wallet: string
+  collateralMint: string
+  debtMint: string
+  market: KaminoMarket
+  marketAddress: string
+  currentLedgerInstant: LedgerInstant
+  positionObligationAddress: string
+  collateralReserveAddress: string
+  liabilityReserveAddress: string
+  collateralMintFactor: string
+  liabilityMintFactor: string
+  fundingBaseUnits?: string // the last three: opens only
+  collateralExchangeRate?: string
+  authorizedPosition?: {
+    collateralAmount: string
+    collateralBaseUnits: string
+    collateralCTokenBaseUnits: string
+    liquidityBaseUnits: string
+    debtAmount: string
+    debtBaseUnits: string
+    collateralPriceUsd: string
+    debtPriceUsd: string
+    maxProjectedLtvPct: number
+    maxLeverage: number
+  }
+}
+type SetupContext = { kind: 'loop-setup'; wallet: string; metadataAddress: string }
+export type BuiltLoop = {
+  instructions: Instruction[]
+  feeEvents: FeeEvent[]
+  ownerTokenAccounts: TokenAccount[]
+  simulationAccounts: string[]
+  simulationContext: PositionContext | SetupContext
+}
+export type LoopSimulation = Awaited<ReturnType<typeof simulateAtomicTransaction>> & {
+  remainingDebtBaseUnits?: string
+  positionOwner?: string
+  positionCollateralBaseUnits?: string
+  positionCollateralCTokenBaseUnits?: string
+  positionDebtBaseUnits?: string
+  positionCollateralAmount?: string
+  positionDebtAmount?: string
+  positionClosed?: boolean
+  obligationBalances?: ReturnType<typeof obligationSimulationBalances>
+}
+// The parts of a Kamino obligation read here.
+type ObligationReserves = {
+  state?: {
+    deposits?: readonly { depositReserve: unknown; depositedAmount: unknown }[]
+    borrows?: readonly { borrowReserve: unknown; borrowedAmountSf: unknown }[]
+  }
+}
+type ObligationBalances = ObligationReserves & {
+  getDepositByReserve(reserve: Address): { amount: unknown } | undefined
+  getBorrowByReserve(reserve: Address): { amount: unknown } | undefined
+}
 
 export class LoopPreviewError extends Error {}
 const PreciseDecimal = Decimal.clone({ precision: 50, rounding: Decimal.ROUND_HALF_UP })
 const DEFAULT_RESERVE_ADDRESS = '11111111111111111111111111111111'
 const MAX_ROUTER_FEE_ROUNDING_BASE_UNITS = 10n
 
-function loopSdkMarketRisk(collateralReserve, liabilityReserve) {
+function loopSdkMarketRisk(collateralReserve: KaminoReserve, liabilityReserve: KaminoReserve) {
   return {
     collateralPriceUsd: String(collateralReserve.getOracleMarketPrice()),
     liabilityPriceUsd: String(liabilityReserve.getOracleMarketPrice()),
@@ -46,7 +215,7 @@ function loopSdkMarketRisk(collateralReserve, liabilityReserve) {
   }
 }
 
-function assertCurrentLoopMarketRisk(previewRisk, fresh) {
+function assertCurrentLoopMarketRisk(previewRisk: MarketRisk | undefined, fresh: LoopContext) {
   const risk = loopSdkMarketRisk(fresh.collateralReserve, fresh.liabilityReserve)
   const nowSeconds = Number(fresh.currentLedgerInstant?.blockTime)
   if (!loopMarketRiskStillCurrent(previewRisk, risk, nowSeconds)) {
@@ -57,13 +226,13 @@ function assertCurrentLoopMarketRisk(previewRisk, fresh) {
   return risk
 }
 
-function withinOneBaseUnit(left, right) {
+function withinOneBaseUnit(left: unknown, right: unknown) {
   if (!/^\d+$/.test(String(left)) || !/^\d+$/.test(String(right))) return false
-  const difference = BigInt(left) - BigInt(right)
+  const difference = BigInt(left as string) - BigInt(right as string)
   return difference >= -1n && difference <= 1n
 }
 
-function loopRoutesMatchWithinRounding(expected, built) {
+function loopRoutesMatchWithinRounding(expected: LoopRoute | undefined, built: LoopRoute | undefined) {
   if (
     !expected ||
     !built ||
@@ -86,8 +255,8 @@ function loopRoutesMatchWithinRounding(expected, built) {
     expected.routePlan.length !== built.routePlan.length
   )
     return false
-  return expected.routePlan.every((hop, index) => {
-    const actual = built.routePlan[index]
+  return expected.routePlan.every((hop: any, index) => {
+    const actual: any = built.routePlan[index]
     return (
       hop.label === actual?.label &&
       hop.ammKey === actual?.ammKey &&
@@ -99,16 +268,16 @@ function loopRoutesMatchWithinRounding(expected, built) {
 }
 
 // Kamino's `slippagePct` is in percentage points (0.5 means 50 bps), unlike the router's basis-point field.
-export function sdkSlippagePctFromBps(slippageBps) {
+export function sdkSlippagePctFromBps(slippageBps: number) {
   if (!Number.isSafeInteger(slippageBps) || slippageBps < 0 || slippageBps > 10_000)
     throw new LoopPreviewError('Invalid Kamino slippage basis points.')
   return new Decimal(slippageBps).div(100)
 }
 
-function rawAmount(value) {
-  let amount
+function rawAmount(value: Decimal.Value | undefined) {
+  let amount: Decimal
   try {
-    amount = new Decimal(value).floor()
+    amount = new Decimal(value!).floor()
   } catch {
     throw new LoopPreviewError('Invalid swap amount.')
   }
@@ -116,14 +285,14 @@ function rawAmount(value) {
   return amount.toFixed(0)
 }
 
-function tokenDecimals(mint, configured) {
+function tokenDecimals(mint: string, configured?: Record<string, number>) {
   const decimals = configured?.[mint] ?? Object.values(TOKENS).find((token) => token.mint === mint)?.decimals
-  if (!Number.isSafeInteger(decimals) || decimals < 0) throw new LoopPreviewError('Unsupported loop token mint.')
-  return decimals
+  if (!Number.isSafeInteger(decimals) || decimals! < 0) throw new LoopPreviewError('Unsupported loop token mint.')
+  return decimals!
 }
 
-function positiveDecimal(value, label, allowZero = false) {
-  let parsed
+function positiveDecimal(value: unknown, label: string, allowZero = false) {
+  let parsed: Decimal
   try {
     parsed = new PreciseDecimal(String(value))
   } catch {
@@ -134,13 +303,13 @@ function positiveDecimal(value, label, allowZero = false) {
   return parsed
 }
 
-function decimalText(value) {
+function decimalText(value: Decimal) {
   return value.toDecimalPlaces(38, Decimal.ROUND_HALF_UP).toFixed()
 }
 
 // Kamino's getDepositByReserve/getBorrowByReserve amounts are raw mint base units.
-export function obligationRawAmountBaseUnits(value) {
-  let amount
+export function obligationRawAmountBaseUnits(value: unknown) {
+  let amount: Decimal
   try {
     amount = new PreciseDecimal(String(value))
   } catch {
@@ -151,7 +320,7 @@ export function obligationRawAmountBaseUnits(value) {
 }
 
 // As Kamino posts them: deposits floored, debt ceiled to mint base units.
-export function sdkAmountBaseUnitsWithProtocolRounding(value, decimals, direction) {
+export function sdkAmountBaseUnitsWithProtocolRounding(value: unknown, decimals: number, direction: 'floor' | 'ceil') {
   if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 18 || !['floor', 'ceil'].includes(direction)) {
     throw new LoopPreviewError('Invalid protocol amount rounding inputs.')
   }
@@ -161,7 +330,7 @@ export function sdkAmountBaseUnitsWithProtocolRounding(value, decimals, directio
   return rounded.toFixed(0)
 }
 
-export function sdkAmountWithProtocolRounding(value, decimals, direction) {
+export function sdkAmountWithProtocolRounding(value: unknown, decimals: number, direction: 'floor' | 'ceil') {
   return decimalText(
     new PreciseDecimal(sdkAmountBaseUnitsWithProtocolRounding(value, decimals, direction)).div(
       new PreciseDecimal(10).pow(decimals),
@@ -170,7 +339,13 @@ export function sdkAmountWithProtocolRounding(value, decimals, direction) {
 }
 
 // Same rounding as the installed SDK: raw borrow, exclusive protocol fee, half-up origination fee.
-export function sdkBorrowDebtBaseUnitsWithProtocolFee(value, decimals, market, reserve, hasReferrer = false) {
+export function sdkBorrowDebtBaseUnitsWithProtocolFee(
+  value: unknown,
+  decimals: number,
+  market: KaminoMarket,
+  reserve: KaminoReserve,
+  hasReferrer = false,
+) {
   if (!market?.state || typeof reserve?.calculateFees !== 'function' || typeof reserve?.getBorrowFee !== 'function') {
     throw new LoopPreviewError('Kamino borrow-fee inputs are unavailable for loop simulation.')
   }
@@ -185,7 +360,7 @@ export function sdkBorrowDebtBaseUnitsWithProtocolFee(value, decimals, market, r
 }
 
 // As Kamino on-chain: liquidity_to_collateral + try_to_floor, then the cToken amount through the exchange rate.
-export function sdkDepositPositionBaseUnitsWithExchangeRate(value, decimals, exchangeRate) {
+export function sdkDepositPositionBaseUnitsWithExchangeRate(value: unknown, decimals: number, exchangeRate: unknown) {
   const rate = positiveDecimal(exchangeRate, 'collateral exchange rate')
   const liquidityBaseUnits = sdkAmountBaseUnitsWithProtocolRounding(value, decimals, 'floor')
   const cTokenBaseUnits = new PreciseDecimal(liquidityBaseUnits).mul(rate).floor().toFixed(0)
@@ -195,7 +370,7 @@ export function sdkDepositPositionBaseUnitsWithExchangeRate(value, decimals, exc
   return { liquidityBaseUnits, cTokenBaseUnits, positionRawAmount, positionBaseUnits }
 }
 
-function obligationDepositCTokenBaseUnits(obligation, reserveAddress) {
+function obligationDepositCTokenBaseUnits(obligation: ObligationReserves, reserveAddress: string) {
   const deposit = obligation?.state?.deposits?.find((item) => String(item.depositReserve) === String(reserveAddress))
   if (!deposit) return '0'
   const amount = String(deposit.depositedAmount)
@@ -203,14 +378,18 @@ function obligationDepositCTokenBaseUnits(obligation, reserveAddress) {
   return BigInt(amount).toString()
 }
 
-function assertSupportedLoopObligationReserves(obligation, collateralReserveAddress, liabilityReserveAddress) {
+function assertSupportedLoopObligationReserves(
+  obligation: ObligationReserves,
+  collateralReserveAddress: string,
+  liabilityReserveAddress: string,
+) {
   if (!Array.isArray(obligation?.state?.deposits) || !Array.isArray(obligation?.state?.borrows)) {
     throw new LoopPreviewError('The selected Multiply obligation’s full reserve state is unavailable.')
   }
   for (const deposit of obligation.state.deposits) {
     const reserve = String(deposit.depositReserve)
     if (reserve === DEFAULT_RESERVE_ADDRESS) continue
-    let amount
+    let amount: bigint
     try {
       amount = BigInt(String(deposit.depositedAmount))
     } catch {
@@ -225,7 +404,7 @@ function assertSupportedLoopObligationReserves(obligation, collateralReserveAddr
   for (const borrow of obligation.state.borrows) {
     const reserve = String(borrow.borrowReserve)
     if (reserve === DEFAULT_RESERVE_ADDRESS) continue
-    let amount
+    let amount: bigint
     try {
       amount = BigInt(String(borrow.borrowedAmountSf))
     } catch {
@@ -239,7 +418,7 @@ function assertSupportedLoopObligationReserves(obligation, collateralReserveAddr
   }
 }
 
-export function obligationSimulationBalances(obligation) {
+export function obligationSimulationBalances(obligation: ObligationBalances) {
   if (!Array.isArray(obligation?.state?.deposits) || !Array.isArray(obligation?.state?.borrows)) {
     throw new LoopPreviewError('Simulation omitted whole-obligation reserve state.')
   }
@@ -274,7 +453,7 @@ export function obligationSimulationBalances(obligation) {
   return { deposits, borrows }
 }
 
-function canonicalize(value) {
+function canonicalize(value: any): any {
   if (typeof value === 'bigint') return value.toString()
   if (Array.isArray(value)) return value.map(canonicalize)
   if (value && typeof value === 'object')
@@ -294,6 +473,15 @@ export function createLoopAcknowledgementKey({
   preview,
   sdkPosition,
   policyVersion = LOOP_ACK_POLICY_VERSION,
+}: {
+  strategy?: LoopStrategy | null
+  fundingAmount: unknown
+  leverage: unknown
+  leverageQuote?: LoopRoute | null
+  // The figures the user acknowledges: hashed as they are.
+  preview: Record<'exposure' | 'limits' | 'risk' | 'fees' | 'costs' | 'knownCostsTotalUsd' | 'feeTotalUsd', unknown>
+  sdkPosition?: SdkPosition | null
+  policyVersion?: string
 }) {
   if (!strategy?.carry?.requiresAcknowledgement || !sdkPosition || !leverageQuote) return null
   const fundingBaseUnits = parseBaseUnits(
@@ -328,7 +516,7 @@ export function createLoopAcknowledgementKey({
     .digest('hex')
 }
 
-function sdkPositionExposure(position) {
+function sdkPositionExposure(position: SdkPosition) {
   const collateralAmount = positiveDecimal(position.collateralAmount, 'SDK collateral amount')
   const collateralPriceUsd = positiveDecimal(position.collateralPriceUsd, 'collateral USD price')
   const debtBorrowAmount = positiveDecimal(position.debtBorrowAmount, 'SDK debt amount', true)
@@ -358,8 +546,8 @@ function sdkPositionExposure(position) {
   }
 }
 
-function estimateSdkCosts(position, feePricesUsd) {
-  const costs = []
+function estimateSdkCosts(position: SdkPosition & { swapFees?: Cost[] }, feePricesUsd: Record<string, number>) {
+  const costs: Cost[] = []
   const debtBorrowAmount = positiveDecimal(position.debtBorrowAmount, 'SDK debt amount', true)
   const borrowFeeRatio = positiveDecimal(position.borrowFeeRatio ?? 0, 'borrow fee ratio', true)
   const debtPrice = positiveDecimal(position.liabilityPriceUsd, 'liability USD price')
@@ -384,8 +572,8 @@ function estimateSdkCosts(position, feePricesUsd) {
 
   for (const fee of position.swapFees ?? []) {
     const amountBaseUnits = positiveDecimal(fee.amountBaseUnits, 'provider swap fee', true)
-    const decimals = tokenDecimals(fee.mint)
-    const price = feePricesUsd[fee.mint]
+    const decimals = tokenDecimals(fee.mint!)
+    const price = feePricesUsd[fee.mint!]
     costs.push({
       action: fee.action,
       mint: fee.mint,
@@ -396,17 +584,22 @@ function estimateSdkCosts(position, feePricesUsd) {
     })
   }
   const known = costs.every((cost) => Number.isFinite(cost.usd))
-  return { costs, knownCostsTotalUsd: known ? costs.reduce((sum, cost) => sum + cost.usd, 0) : null }
+  return { costs, knownCostsTotalUsd: known ? costs.reduce((sum, cost) => sum + cost.usd!, 0) : null }
 }
 
-async function resolveLookupTables(built, resolver) {
+type LookupTables = Account<AddressLookupTable>[]
+type LookupTableResolver = (
+  tables: string[],
+  expected: LoopRoute['addressesByLookupTableAddress'],
+) => Promise<LookupTables> | LookupTables
+async function resolveLookupTables(built: LoopRoute, resolver?: LookupTableResolver) {
   const tables = Object.keys(built.addressesByLookupTableAddress ?? {})
   if (!tables.length) return []
   if (typeof resolver === 'function') return resolver(tables, built.addressesByLookupTableAddress)
   if (!rpc) throw new LoopPreviewError('Lookup table accounts require a configured backend RPC.')
   const accounts = await Promise.all(
     tables.map(async (table) => {
-      const account = await fetchAddressLookupTable(rpc, address(table), { commitment: 'confirmed' })
+      const account = await fetchAddressLookupTable(rpc!, address(table), { commitment: 'confirmed' })
       const expected = built.addressesByLookupTableAddress[table]
       if (expected.some((item) => !account.data.addresses.includes(item)))
         throw new LoopPreviewError('Swap provider lookup table changed after quote.')
@@ -416,31 +609,55 @@ async function resolveLookupTables(built, resolver) {
   return accounts
 }
 
+type SwapInputs = {
+  inputMint: string
+  outputMint: string
+  inputAmountLamports: Decimal
+  minOutAmountLamports?: Decimal
+}
+type CallbackOptions = {
+  wallet: string
+  buildSwapFn?: typeof buildSwap
+  getFeeAccount?: typeof configuredFeeAccountForMint
+  tokenDecimals?: Record<string, number>
+  lookupTableResolver?: LookupTableResolver
+  providerApiKey?: string
+  signal?: AbortSignal
+  slippageBps?: number
+  localForkSimulation?: boolean
+  localForkRpcUrl?: string
+  localRouteProgramVerifier?: RouteVerifier
+  onSwapComposed?: (route: LoopRoute) => void | Promise<void>
+  routeQuotes?: LoopRoute[]
+  validateRoute?: RouteValidator
+}
 // Kamino's quote-only preview and its instruction builder share these callbacks.
-export function createKaminoSwapCallbacks({
-  wallet,
-  buildSwapFn = buildSwap,
-  getFeeAccount = configuredFeeAccountForMint,
-  tokenDecimals: decimals = {},
-  lookupTableResolver,
-  providerApiKey = process.env.JUPITER_API_KEY,
-  signal,
-  // The installed SDK budgets 50 bps when sizing flash repayment; quote the route at 49 bps so its provider min-out
-  // remains above that repayment amount after 10-bps fee arithmetic and integer-base-unit rounding.
-  slippageBps = 49,
-  localForkSimulation = false,
-  localForkRpcUrl,
-  localRouteProgramVerifier,
-  onSwapComposed,
-  routeQuotes = [],
-  validateRoute = validateProviderSwapInstructions,
-} = {}) {
+export function createKaminoSwapCallbacks(
+  {
+    wallet,
+    buildSwapFn = buildSwap,
+    getFeeAccount = configuredFeeAccountForMint,
+    tokenDecimals: decimals = {},
+    lookupTableResolver,
+    providerApiKey = process.env.JUPITER_API_KEY,
+    signal,
+    // The installed SDK budgets 50 bps when sizing flash repayment; quote the route at 49 bps so its provider min-out
+    // remains above that repayment amount after 10-bps fee arithmetic and integer-base-unit rounding.
+    slippageBps = 49,
+    localForkSimulation = false,
+    localForkRpcUrl,
+    localRouteProgramVerifier,
+    onSwapComposed,
+    routeQuotes = [],
+    validateRoute = validateProviderSwapInstructions,
+  }: CallbackOptions = {} as CallbackOptions,
+) {
   if (typeof wallet !== 'string' || !wallet)
     throw new LoopPreviewError('Wallet address is required for the loop quote.')
   if (localForkSimulation) {
-    let hostname
+    let hostname: string
     try {
-      hostname = new URL(localForkRpcUrl).hostname.toLowerCase()
+      hostname = new URL(localForkRpcUrl!).hostname.toLowerCase()
     } catch {
       throw new LoopPreviewError('Local simulation requires a loopback validator URL.')
     }
@@ -450,10 +667,10 @@ export function createKaminoSwapCallbacks({
       )
     }
   }
-  const routeCache = new Map()
-  const composedRoutes = []
-  let pricingQuoteOverride = null
-  const routeKey = (inputMint, outputMint, inputAmountBaseUnits) =>
+  const routeCache = new Map<string, LoopRoute>()
+  const composedRoutes: LoopRoute[] = []
+  let pricingQuoteOverride: LoopRoute | null = null
+  const routeKey = (inputMint: string, outputMint: string, inputAmountBaseUnits: string) =>
     `${wallet}:${inputMint}:${outputMint}:${inputAmountBaseUnits}`
   for (const quote of routeQuotes) {
     if (quote?.inputMint && quote?.outputMint && quote?.inputAmountBaseUnits) {
@@ -461,7 +678,7 @@ export function createKaminoSwapCallbacks({
     }
   }
   let quotesSealed = false
-  const prepare = async (inputs) => {
+  const prepare = async (inputs: SwapInputs) => {
     const inputMint = String(inputs?.inputMint ?? '')
     const outputMint = String(inputs?.outputMint ?? '')
     const inputAmountBaseUnits = rawAmount(inputs?.inputAmountLamports)
@@ -517,7 +734,7 @@ export function createKaminoSwapCallbacks({
         },
         built,
       )
-    } catch (error) {
+    } catch (error: any) {
       throw new LoopPreviewError(
         `Swap route failed the shared router validator: ${error?.message ?? 'unsupported route.'}`,
       )
@@ -527,7 +744,7 @@ export function createKaminoSwapCallbacks({
     return { built, inputMint, outputMint, inputAmountBaseUnits }
   }
 
-  const quoter = async (inputs) => {
+  const quoter = async (inputs: SwapInputs): Promise<SwapQuote<LoopRoute>> => {
     const inputMint = String(inputs?.inputMint ?? '')
     const outputMint = String(inputs?.outputMint ?? '')
     if (
@@ -548,7 +765,7 @@ export function createKaminoSwapCallbacks({
     return { priceAInB: outputTokens.div(inputTokens), quoteResponse: built }
   }
 
-  const swapper = async (inputs, _klendAccounts, quote) => {
+  const swapper = async (inputs: SwapInputs, _klendAccounts: unknown, quote: SwapQuote<LoopRoute>) => {
     const inputMint = String(inputs?.inputMint ?? '')
     const outputMint = String(inputs?.outputMint ?? '')
     const inputAmountBaseUnits = rawAmount(inputs?.inputAmountLamports)
@@ -573,7 +790,11 @@ export function createKaminoSwapCallbacks({
     if (built.compositionValidated !== true)
       throw new LoopPreviewError('Swap route was not validated for atomic composition.')
     if (localForkSimulation) {
-      if (!built.fee.routeDeltaVerified || !built.feeAccountMintVerified || !(await localRouteProgramVerifier(built))) {
+      if (
+        !built.fee.routeDeltaVerified ||
+        !built.feeAccountMintVerified ||
+        !(await localRouteProgramVerifier!(built))
+      ) {
         throw new LoopPreviewError(
           'Local route must have a verified fee account and deployed local route programs before simulation.',
         )
@@ -604,13 +825,13 @@ export function createKaminoSwapCallbacks({
     beginComposition() {
       quotesSealed = false
     },
-    setPricingQuote(route) {
+    setPricingQuote(route: LoopRoute | null) {
       pricingQuoteOverride = route ?? null
     },
     composedQuotes() {
       return composedRoutes.slice()
     },
-    async authorizeComposedRoute(route) {
+    async authorizeComposedRoute(route: LoopRoute) {
       if (!localForkSimulation) return route?.programPolicy?.approved === true
       return (
         route?.fee?.routeDeltaVerified === true &&
@@ -622,20 +843,36 @@ export function createKaminoSwapCallbacks({
   }
 }
 
-export function buildLoopPreview({
-  fundingAmount,
-  leverage,
-  strategy = null,
-  maxBorrowLtvPct,
-  liquidationLtvPct,
-  tighterProjectedLtvPct = null,
-  riskInputs = null,
-  leverageQuote = null,
-  feePricesUsd = {},
-  sdkPosition = null,
-  fundingPriceUsd = 1,
-  collateralPriceUsd = null,
-} = {}) {
+type PreviewInputs = {
+  fundingAmount: string | number
+  leverage: string | number
+  strategy?: LoopStrategy | null
+  maxBorrowLtvPct: number
+  liquidationLtvPct: number
+  tighterProjectedLtvPct?: number | null
+  riskInputs?: RiskInputs | null
+  leverageQuote?: LoopRoute | null
+  feePricesUsd?: Record<string, number>
+  sdkPosition?: SdkPosition | null
+  fundingPriceUsd?: string | number
+  collateralPriceUsd?: string | number | null
+}
+export function buildLoopPreview(
+  {
+    fundingAmount,
+    leverage,
+    strategy = null,
+    maxBorrowLtvPct,
+    liquidationLtvPct,
+    tighterProjectedLtvPct = null,
+    riskInputs = null,
+    leverageQuote = null,
+    feePricesUsd = {},
+    sdkPosition = null,
+    fundingPriceUsd = 1,
+    collateralPriceUsd = null,
+  }: PreviewInputs = {} as PreviewInputs,
+) {
   const parsedFundingPrice = Number(fundingPriceUsd)
   const fundingAmountUsd = new Decimal(String(fundingAmount))
     .mul(Number.isFinite(parsedFundingPrice) && parsedFundingPrice > 0 ? String(parsedFundingPrice) : '1')
@@ -644,7 +881,7 @@ export function buildLoopPreview({
     ? sdkPositionExposure(sdkPosition)
     : { ...loopExposure(fundingAmountUsd, leverage), source: 'target-estimate' }
   const ltvLimitPct = projectedLtvLimitPct(maxBorrowLtvPct, liquidationLtvPct, tighterProjectedLtvPct)
-  const violations = []
+  const violations: string[] = []
   if (Number(exposure.projectedLtvPct) > ltvLimitPct) violations.push('projected-ltv-cap')
   if (Number(exposure.leverage) > DEFAULT_LOOP_LIMITS.maxLeverage) violations.push('leverage-cap')
   if (!riskInputs) violations.push('risk-data-unavailable')
@@ -669,8 +906,8 @@ export function buildLoopPreview({
     )
       violations.push('stale-oracle')
   }
-  const fees = leverageQuote
-    ? [{ action: 'leverage-swap', fee: leverageQuote.fee }].map(({ action, fee }) => ({
+  const fees: Cost[] = leverageQuote
+    ? [{ action: 'leverage-swap', fee: leverageQuote.fee as SwapFee | undefined }].map(({ action, fee }) => ({
         action,
         mint: fee?.mint ?? null,
         amountBaseUnits: fee?.amountBaseUnits ?? null,
@@ -684,10 +921,10 @@ export function buildLoopPreview({
       }))
     : []
   const estimatedCosts = sdkPosition
-    ? estimateSdkCosts({ ...sdkPosition, swapFees: fees.filter((fee) => fee.bps > 0) }, feePricesUsd)
+    ? estimateSdkCosts({ ...sdkPosition, swapFees: fees.filter((fee) => fee.bps! > 0) }, feePricesUsd)
     : {
         costs: fees,
-        knownCostsTotalUsd: fees.every((fee) => fee.usd != null) ? fees.reduce((sum, fee) => sum + fee.usd, 0) : null,
+        knownCostsTotalUsd: fees.every((fee) => fee.usd != null) ? fees.reduce((sum, fee) => sum + fee.usd!, 0) : null,
       }
   const projectedLtv = new PreciseDecimal(exposure.projectedLtvPct)
   const liquidationLimit = positiveDecimal(liquidationLtvPct, 'liquidation LTV')
@@ -711,7 +948,7 @@ export function buildLoopPreview({
     (strategy?.carry?.requiresAcknowledgement === true &&
       unavailableReasons.length > 0 &&
       unavailableReasons.every((item) => item?.code === 'carry-acknowledgement-required'))
-  const riskMessages = {
+  const riskMessages: Record<string, string> = {
     'projected-ltv-cap': `At this leverage the loan would pass Kamino's ${Number(ltvLimitPct)}% LTV limit once swap costs are counted. Lower the leverage a little.`,
     'leverage-cap': `Loops go up to ${DEFAULT_LOOP_LIMITS.maxLeverage}x.`,
     'price-impact-cap': `This size would move the pool price by more than ${DEFAULT_LOOP_LIMITS.maxPriceImpactPct}%. Try a smaller amount or lower leverage.`,
@@ -748,13 +985,13 @@ export function buildLoopPreview({
     },
     carry: {
       ...(strategy?.carry ?? { estimatedCarryPct: null }),
-      acknowledgementKey: null,
+      acknowledgementKey: null as string | null,
       ...(strategy?.carry?.requiresAcknowledgement ? { acknowledgementPolicyVersion: LOOP_ACK_POLICY_VERSION } : {}),
     },
     fees,
     costs: estimatedCosts.costs,
     knownCostsTotalUsd: estimatedCosts.knownCostsTotalUsd,
-    feeTotalUsd: fees.every((fee) => fee.usd != null) ? fees.reduce((sum, fee) => sum + fee.usd, 0) : null,
+    feeTotalUsd: fees.every((fee) => fee.usd != null) ? fees.reduce((sum, fee) => sum + fee.usd!, 0) : null,
     unavailableReasons,
   }
   preview.carry.acknowledgementKey = createLoopAcknowledgementKey({
@@ -768,7 +1005,8 @@ export function buildLoopPreview({
   return preview
 }
 
-export function quoteMultiplyOpen(inputs, callbacks) {
+type QuoteCallbacks = Pick<Callbacks, 'quoter'>
+export function quoteMultiplyOpen(inputs: OpenInputs, callbacks: QuoteCallbacks) {
   return getDepositWithLeverageSwapInputs({ ...inputs, quoter: callbacks.quoter })
 }
 
@@ -780,10 +1018,10 @@ export const LOOP_SIGNING_WINDOW_MS = 45_000
 export const LOOP_COMPOSE_WINDOW_MS = 30_000
 
 export async function quoteMultiplyOpenAtFinalAmount(
-  inputs,
-  callbacks,
+  inputs: OpenInputs,
+  callbacks: Pick<Callbacks, 'quoter' | 'setPricingQuote'>,
   quoteSdk = quoteMultiplyOpen,
-  { maxIterations = 6 } = {},
+  { maxIterations = 6 }: { maxIterations?: number } = {},
 ) {
   if (
     typeof quoteSdk !== 'function' ||
@@ -795,8 +1033,8 @@ export async function quoteMultiplyOpenAtFinalAmount(
   ) {
     throw new LoopPreviewError('Cannot converge the final SDK swap quote.')
   }
-  let sdkPreview
-  const attempts = []
+  let sdkPreview: Awaited<ReturnType<typeof quoteMultiplyOpen>> | undefined
+  const attempts: { quotedAmountBaseUnits: string | null; sdkAmountBaseUnits: string }[] = []
   for (let iteration = 0; iteration < maxIterations; iteration++) {
     sdkPreview = await quoteSdk(inputs, callbacks)
     const route = sdkPreview?.initialInputs?.swapQuote?.quoteResponse
@@ -874,11 +1112,18 @@ export async function quoteMultiplyOpenAtFinalAmount(
   )
 }
 
-export function quoteMultiplyFullClose(inputs, callbacks) {
-  return getWithdrawWithLeverageSwapInputs({ ...inputs, quoter: callbacks.quoter })
+export function quoteMultiplyFullClose(inputs: CloseInputs, callbacks: QuoteCallbacks) {
+  return getWithdrawWithLeverageSwapInputs({
+    ...inputs,
+    quoter: callbacks.quoter,
+  } as WithdrawWithLeverageSwapInputsProps<LoopRoute>)
 }
 
-export function buildMultiplyOpenIxs(inputs, callbacks, builder = getDepositWithLeverageIxs) {
+export function buildMultiplyOpenIxs(
+  inputs: OpenInputs,
+  callbacks: LoopCallbacks,
+  builder: OpenBuilder = getDepositWithLeverageIxs,
+) {
   if (typeof callbacks?.quoter !== 'function' || typeof callbacks?.swapper !== 'function')
     throw new LoopPreviewError('Open requires fee-aware quote and swap callbacks.')
   if (inputs?.obligation) {
@@ -906,7 +1151,11 @@ export function buildMultiplyOpenIxs(inputs, callbacks, builder = getDepositWith
   })
 }
 
-export function buildMultiplyFullCloseIxs(inputs, callbacks, builder = getWithdrawWithLeverageIxs) {
+export function buildMultiplyFullCloseIxs(
+  inputs: CloseInputs,
+  callbacks: LoopCallbacks,
+  builder: CloseBuilder = getWithdrawWithLeverageIxs,
+) {
   if (inputs?.isClosingPosition !== true) throw new LoopPreviewError('Full close requires the SDK full close branch.')
   if (!inputs.obligation || typeof callbacks?.quoter !== 'function' || typeof callbacks?.swapper !== 'function') {
     throw new LoopPreviewError('Full close requires the live obligation and fee-aware quote and swap callbacks.')
@@ -919,19 +1168,24 @@ export function buildMultiplyFullCloseIxs(inputs, callbacks, builder = getWithdr
     isClosingPosition: true,
     quoter: callbacks.quoter,
     swapper: callbacks.swapper,
-  })
+  } as WithdrawWithLeverageProps<LoopRoute>)
 }
 
 async function assertComposableFeeRoute(
-  route,
-  inputMint,
-  outputMint,
+  route: LoopRoute | undefined,
+  inputMint: string,
+  outputMint: string,
   {
     wallet,
     validateRoute = validateProviderSwapInstructions,
     authorizeRoute = async (candidate) => candidate?.programPolicy?.approved === true,
     now = Date.now(),
-  } = {},
+  }: {
+    wallet: string
+    validateRoute?: RouteValidator
+    authorizeRoute?: RouteVerifier
+    now?: number
+  },
 ) {
   if (
     !route ||
@@ -967,7 +1221,7 @@ async function assertComposableFeeRoute(
       },
       route,
     )
-  } catch (error) {
+  } catch (error: any) {
     throw new LoopPreviewError(
       `Loop swap failed the shared router validator: ${error?.message ?? 'unsupported route.'}`,
     )
@@ -975,19 +1229,29 @@ async function assertComposableFeeRoute(
   return route.compositionValidated === true ? route : { ...route, compositionValidated: true }
 }
 
-function mergeApplicationParts({ routes, instructionGroups, lookupTables = [], simulationAccounts = [] }) {
-  const feeEvents = routes
+function mergeApplicationParts({
+  routes,
+  instructionGroups,
+  lookupTables = [],
+  simulationAccounts = [],
+}: {
+  routes: LoopRoute[]
+  instructionGroups: Instruction[][]
+  lookupTables?: (string | { address?: unknown })[]
+  simulationAccounts?: (string | undefined)[]
+}) {
+  const feeEvents: FeeEvent[] = routes
     .filter((route) => route.fee.bps > 0)
     .map((route) => ({
-      account: route.feeAccount,
-      mint: route.fee.mint,
+      account: route.feeAccount!,
+      mint: route.fee.mint!,
       amountBaseUnits: String(route.fee.amountBaseUnits),
       bps: route.fee.bps,
     }))
   const routePrograms = routes.flatMap((route) => route.programIds ?? [])
   const routeLabels = [...new Set(routes.flatMap((route) => route.routeLabels ?? []))]
-  const routeProgramIdsByLabel = {}
-  const addressesByLookupTableAddress = {}
+  const routeProgramIdsByLabel: Record<string, string[]> = {}
+  const addressesByLookupTableAddress: Record<string, string[]> = {}
   for (const route of routes)
     for (const [label, programs] of Object.entries(route.routeProgramIdsByLabel ?? {})) {
       routeProgramIdsByLabel[label] = [...new Set([...(routeProgramIdsByLabel[label] ?? []), ...programs.map(String)])]
@@ -1013,20 +1277,33 @@ function mergeApplicationParts({ routes, instructionGroups, lookupTables = [], s
     routeLabels,
     routeProgramIdsByLabel,
     addressesByLookupTableAddress,
-    simulationAccounts: [...new Set([...feeEvents.map((fee) => fee.account), ...simulationAccounts].filter(Boolean))],
+    simulationAccounts: [
+      ...new Set([...feeEvents.map((fee) => fee.account), ...simulationAccounts].filter(Boolean)),
+    ] as string[],
     expiresAt: Math.min(...routes.map((route) => route.quoteAt + LOOP_SIGNING_WINDOW_MS)),
   }
 }
 
-export async function buildAtomicMultiplyOpenApplication({
-  wallet,
-  sdkInputs,
-  mints, // { collateral, debt }
-  callbacks,
-  validateRoute = validateProviderSwapInstructions,
-  builder = getDepositWithLeverageIxs,
-  now = Date.now(),
-} = {}) {
+type OpenApplicationInputs = {
+  wallet: string
+  sdkInputs: OpenInputs & { multiplyObligationAddress?: string }
+  mints: Mints
+  callbacks: LoopCallbacks
+  validateRoute?: RouteValidator
+  builder?: OpenBuilder
+  now?: number
+}
+export async function buildAtomicMultiplyOpenApplication(
+  {
+    wallet,
+    sdkInputs,
+    mints, // { collateral, debt }
+    callbacks,
+    validateRoute = validateProviderSwapInstructions,
+    builder = getDepositWithLeverageIxs,
+    now = Date.now(),
+  }: OpenApplicationInputs = {} as OpenApplicationInputs,
+) {
   if (typeof wallet !== 'string' || !wallet || !sdkInputs || !callbacks)
     throw new LoopPreviewError('Open application builder inputs are incomplete.')
   const leverageTransactions = await buildMultiplyOpenIxs(sdkInputs, callbacks, builder)
@@ -1063,7 +1340,7 @@ export async function buildAtomicMultiplyOpenApplication({
   return {
     ...application,
     quotePlan: {
-      acquisitionQuote: null,
+      acquisitionQuote: null as LoopRoute | null,
       leverageQuote: route,
       leverageSwapInputBaseUnits: leverageInputBaseUnits,
       leverageSwapMinimumOutputBaseUnits: leverage.swapInputs?.minOutAmountLamports?.toString() ?? null,
@@ -1074,15 +1351,26 @@ export async function buildAtomicMultiplyOpenApplication({
   }
 }
 
-export async function buildAtomicMultiplyFullCloseApplication({
-  sdkInputs,
-  mints, // { collateral, debt }
-  callbacks,
-  wallet,
-  validateRoute = validateProviderSwapInstructions,
-  builder = getWithdrawWithLeverageIxs,
-  now = Date.now(),
-} = {}) {
+type CloseApplicationInputs = {
+  sdkInputs: CloseInputs & { positionObligationAddress?: string }
+  mints: Mints
+  callbacks: LoopCallbacks
+  wallet?: string
+  validateRoute?: RouteValidator
+  builder?: CloseBuilder
+  now?: number
+}
+export async function buildAtomicMultiplyFullCloseApplication(
+  {
+    sdkInputs,
+    mints, // { collateral, debt }
+    callbacks,
+    wallet,
+    validateRoute = validateProviderSwapInstructions,
+    builder = getWithdrawWithLeverageIxs,
+    now = Date.now(),
+  }: CloseApplicationInputs = {} as CloseApplicationInputs,
+) {
   if (!sdkInputs || !callbacks) throw new LoopPreviewError('Full-close application builder inputs are incomplete.')
   const leverageTransactions = await buildMultiplyFullCloseIxs(sdkInputs, callbacks, builder)
   if (!Array.isArray(leverageTransactions) || leverageTransactions.length !== 1) {
@@ -1125,15 +1413,15 @@ export async function buildAtomicMultiplyFullCloseApplication({
   }
 }
 
-export function verifyAtomicLoopFeeDeltas(feeEvents, tokenDeltas) {
+export function verifyAtomicLoopFeeDeltas(feeEvents: FeeEvent[], tokenDeltas: TokenDelta[]) {
   // No Nysa fee: no fee events, so there is no fee account delta to check.
   if (!FEE_BPS && Array.isArray(feeEvents) && !feeEvents.length && Array.isArray(tokenDeltas) && !tokenDeltas.length)
     return
   if (!Array.isArray(feeEvents) || !feeEvents.length || !Array.isArray(tokenDeltas)) {
     throw new LoopPreviewError('Atomic loop fee balance deltas are unavailable.')
   }
-  const expected = new Map()
-  const eventCounts = new Map()
+  const expected = new Map<string, bigint>()
+  const eventCounts = new Map<string, number>()
   for (const fee of feeEvents) {
     if (
       typeof fee?.account !== 'string' ||
@@ -1147,7 +1435,7 @@ export function verifyAtomicLoopFeeDeltas(feeEvents, tokenDeltas) {
     expected.set(key, (expected.get(key) ?? 0n) + BigInt(fee.amountBaseUnits))
     eventCounts.set(key, (eventCounts.get(key) ?? 0) + 1)
   }
-  const actual = new Map()
+  const actual = new Map<string, bigint>()
   for (const delta of tokenDeltas) {
     if (
       typeof delta?.account !== 'string' ||
@@ -1176,14 +1464,14 @@ export function verifyAtomicLoopFeeDeltas(feeEvents, tokenDeltas) {
   })
 }
 
-function loopContext(wallet, marketId) {
+function loopContext(wallet: string, marketId: string) {
   const owner = address(wallet)
   const loop = loopByMarket(marketId)
   const marketConfig = loop && loopMarket(loop)
   if (!marketConfig) throw new LoopPreviewError('This loop market is not configured.')
   const { market, now: currentLedgerInstant } = getLive(marketConfig)
-  const collateral = TOKENS[loop.collateral]
-  const liability = TOKENS[loop.debt]
+  const collateral = TOKENS[loop!.collateral]
+  const liability = TOKENS[loop!.debt]
   const collateralReserve = reserveOf(market, collateral)
   const liabilityReserve = reserveOf(market, liability)
   return {
@@ -1199,19 +1487,25 @@ function loopContext(wallet, marketId) {
 }
 
 // Metadata-only setup through Kamino's own builder, never mixed with economic actions.
-export async function buildLoopMetadataSetupBundle({
-  kaminoMarket,
-  owner,
-  payer = owner,
-  referrer = none(),
-  sdkBuilder,
-} = {}) {
+type SetupInputs = {
+  kaminoMarket: KaminoMarket
+  owner: TransactionSigner
+  payer?: TransactionSigner
+  referrer?: Option<Address>
+  sdkBuilder?: (args: object) => Promise<{ ixs: Instruction[]; luts?: unknown[] }>
+}
+export async function buildLoopMetadataSetupBundle(
+  { kaminoMarket, owner, payer = owner, referrer = none(), sdkBuilder }: SetupInputs = {} as SetupInputs,
+): Promise<
+  | { required: false; metadataAddress: string; ixs?: undefined }
+  | { required: true; metadataAddress: string; ixs: Instruction[] }
+> {
   if (!kaminoMarket || !owner?.address || typeof kaminoMarket.getUserMetadata !== 'function') {
     throw new LoopPreviewError('Kamino metadata setup dependencies are incomplete.')
   }
   const [metadataAddress, existing] = await kaminoMarket.getUserMetadata(owner.address)
   if (existing) return { required: false, metadataAddress: String(metadataAddress) }
-  const buildSetup = sdkBuilder ?? ((args) => KaminoAction.buildUserMetadataSetupIxs(args))
+  const buildSetup = sdkBuilder ?? ((args) => (KaminoAction as any).buildUserMetadataSetupIxs(args))
   const setupBundle = await buildSetup({
     kaminoMarket,
     owner,
@@ -1233,7 +1527,8 @@ export async function buildLoopMetadataSetupBundle({
   return { required: true, metadataAddress: String(metadataAddress), ixs: setupBundle.ixs }
 }
 
-export async function loopMetadataStatus({ wallet, market } = {}) {
+type WalletMarket = { wallet: string; market: string }
+export async function loopMetadataStatus({ wallet, market }: WalletMarket = {} as WalletMarket) {
   if (typeof wallet !== 'string' || !wallet)
     throw new LoopPreviewError('Wallet address is required for Kamino metadata status.')
   await refreshMarketForExecution()
@@ -1244,7 +1539,7 @@ export async function loopMetadataStatus({ wallet, market } = {}) {
   return { required: !metadata, metadataAddress: String(metadataAddress) }
 }
 
-export async function buildLoopMetadataSetupApplication({ wallet, market } = {}) {
+export async function buildLoopMetadataSetupApplication({ wallet, market }: WalletMarket = {} as WalletMarket) {
   if (typeof wallet !== 'string' || !wallet)
     throw new LoopPreviewError('Wallet address is required for Kamino metadata setup.')
   await refreshMarketForExecution()
@@ -1266,12 +1561,18 @@ export async function buildLoopMetadataSetupApplication({ wallet, market } = {})
     feeEvents: [],
     ownerTokenAccounts: [],
     expiresAt: Date.now() + 15_000,
-    simulationContext: { kind: 'loop-setup', wallet, metadataAddress: setup.metadataAddress },
+    simulationContext: { kind: 'loop-setup' as const, wallet, metadataAddress: setup.metadataAddress },
   }
 }
 
 // Setup must create the exact owner-bound Kamino UserMetadata PDA before it is offered to the wallet.
-export function verifyLoopMetadataSetupSimulation({ built, simulation } = {}) {
+export function verifyLoopMetadataSetupSimulation({
+  built,
+  simulation,
+}: {
+  built?: Pick<BuiltLoop, 'simulationContext'>
+  simulation?: Pick<LoopSimulation, 'ok' | 'accountData'>
+} = {}) {
   const context = built?.simulationContext
   if (!context || context.kind !== 'loop-setup' || simulation?.ok !== true) return false
   const data = simulation.accountData?.get(context.metadataAddress)
@@ -1284,19 +1585,34 @@ export function verifyLoopMetadataSetupSimulation({ built, simulation } = {}) {
   }
 }
 
-export async function buildLoopOpenApplication({
-  wallet,
-  amount,
-  leverage,
-  preview,
-  now = Date.now(),
-  flashBorrowType = 'coll',
-  validateRoute = validateProviderSwapInstructions,
-  refreshMarket = refreshMarketForExecution,
-  contextReader = loopContext,
-  applicationBuilder = buildAtomicMultiplyOpenApplication,
-  readObligation = obligationByWallet,
-} = {}) {
+type BuildOpenInputs = {
+  wallet: string
+  amount: string
+  leverage: string | number
+  preview: OpenPreview
+  now?: number
+  flashBorrowType?: FlashBorrowType
+  validateRoute?: RouteValidator
+  refreshMarket?: () => Promise<unknown>
+  contextReader?: typeof loopContext
+  applicationBuilder?: typeof buildAtomicMultiplyOpenApplication
+  readObligation?: typeof obligationByWallet
+}
+export async function buildLoopOpenApplication(
+  {
+    wallet,
+    amount,
+    leverage,
+    preview,
+    now = Date.now(),
+    flashBorrowType = 'coll',
+    validateRoute = validateProviderSwapInstructions,
+    refreshMarket = refreshMarketForExecution,
+    contextReader = loopContext,
+    applicationBuilder = buildAtomicMultiplyOpenApplication,
+    readObligation = obligationByWallet,
+  }: BuildOpenInputs = {} as BuildOpenInputs,
+) {
   const application = preview?.applicationContext
   if (
     !application ||
@@ -1352,7 +1668,7 @@ export async function buildLoopOpenApplication({
     priceDebtToColl: liabilityPrice.div(collateralPrice),
     slippagePct: sdkSlippagePctFromBps(50),
     obligation: existing,
-    referrer: none(),
+    referrer: none<Address>(),
     currentLedgerInstant: fresh.currentLedgerInstant,
     targetLeverage: new Decimal(String(leverage)),
     flashBorrowType,
@@ -1366,7 +1682,7 @@ export async function buildLoopOpenApplication({
     multiplyObligationAddress: String(multiplyObligationAddress),
   }
   application.callbacks?.beginComposition?.()
-  let built
+  let built: Awaited<ReturnType<typeof applicationBuilder>>
   try {
     built = await applicationBuilder({
       wallet,
@@ -1437,7 +1753,7 @@ export async function buildLoopOpenApplication({
     ],
     simulationAccounts: [...built.simulationAccounts, String(multiplyObligationAddress)],
     simulationContext: {
-      kind: 'loop-open',
+      kind: 'loop-open' as const,
       wallet,
       collateralMint: fresh.collateral.mint,
       debtMint: fresh.liability.mint,
@@ -1486,9 +1802,17 @@ export function closeFlashBorrowType({
   debtAvailable,
   collateralName,
   debtName,
-}) {
-  const amount = (value) => Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })
-  const only = (available, name) =>
+}: {
+  deposited: Decimal
+  borrowed: Decimal
+  priceCollToDebt: Decimal
+  collateralAvailable: Decimal.Value
+  debtAvailable: Decimal.Value
+  collateralName: string
+  debtName: string
+}): FlashBorrowType {
+  const amount = (value: Decimal.Value) => Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })
+  const only = (available: Decimal.Value, name: string) =>
     `this market has only ${amount(available)} ${name} available right now. Try again later.`
   // The last loop in a market holds all of its collateral: a rounding difference must not refuse it.
   if (deposited.gt(new Decimal(collateralAvailable).mul('1.0001')))
@@ -1507,21 +1831,37 @@ export function closeFlashBorrowType({
   )
 }
 
+type BuildCloseInputs = {
+  wallet: string
+  position: LoopPosition
+  flashBorrowType?: FlashBorrowType
+  validateRoute?: RouteValidator
+  localForkSimulation?: boolean
+  localForkRpcUrl?: string
+  localRouteProgramVerifier?: RouteVerifier
+  refreshMarket?: () => Promise<unknown>
+  contextReader?: typeof loopContext
+  callbacks?: LoopCallbacks
+  applicationBuilder?: typeof buildAtomicMultiplyFullCloseApplication
+  readObligation?: typeof obligationByWallet
+}
 // Only for the exact wallet-owned Nysa Multiply PDA.
-export async function buildLoopCloseApplication({
-  wallet,
-  position,
-  flashBorrowType: requestedFlashBorrowType,
-  validateRoute = validateProviderSwapInstructions,
-  localForkSimulation = false,
-  localForkRpcUrl,
-  localRouteProgramVerifier,
-  refreshMarket = refreshMarketForExecution,
-  contextReader = loopContext,
-  callbacks: suppliedCallbacks,
-  applicationBuilder = buildAtomicMultiplyFullCloseApplication,
-  readObligation = obligationByWallet,
-} = {}) {
+export async function buildLoopCloseApplication(
+  {
+    wallet,
+    position,
+    flashBorrowType: requestedFlashBorrowType,
+    validateRoute = validateProviderSwapInstructions,
+    localForkSimulation = false,
+    localForkRpcUrl,
+    localRouteProgramVerifier,
+    refreshMarket = refreshMarketForExecution,
+    contextReader = loopContext,
+    callbacks: suppliedCallbacks,
+    applicationBuilder = buildAtomicMultiplyFullCloseApplication,
+    readObligation = obligationByWallet,
+  }: BuildCloseInputs = {} as BuildCloseInputs,
+) {
   if (
     !position ||
     position.wallet !== wallet ||
@@ -1530,7 +1870,7 @@ export async function buildLoopCloseApplication({
   )
     throw new LoopPreviewError('The selected Multiply position is not owned by this wallet.')
   await refreshMarket()
-  const fresh = contextReader(wallet, position.market.id)
+  const fresh = contextReader(wallet, position.market.id!)
   const multiplyType = getObligationType(
     fresh.market,
     ObligationTypeTag.Multiply,
@@ -1557,7 +1897,7 @@ export async function buildLoopCloseApplication({
   const collateralPrice = positiveDecimal(fresh.collateralReserve.getOracleMarketPrice(), 'collateral oracle price')
   const liabilityPrice = positiveDecimal(fresh.liabilityReserve.getOracleMarketPrice(), 'debt oracle price')
   const priceCollToDebt = collateralPrice.div(liabilityPrice)
-  const available = (reserve) =>
+  const available = (reserve: KaminoReserve) =>
     new Decimal(String(reserve.getLiquidityAvailableAmount())).div(String(reserve.getMintFactor()))
   const flashBorrowType =
     requestedFlashBorrowType ??
@@ -1603,7 +1943,7 @@ export async function buildLoopCloseApplication({
   }
   callbacks.setPricingQuote?.(null)
   callbacks.beginComposition?.()
-  let built
+  let built: Awaited<ReturnType<typeof applicationBuilder>>
   try {
     built = await applicationBuilder({
       sdkInputs,
@@ -1627,7 +1967,7 @@ export async function buildLoopCloseApplication({
     ],
     simulationAccounts: [...built.simulationAccounts, String(obligationAddress)],
     simulationContext: {
-      kind: 'loop-close',
+      kind: 'loop-close' as const,
       wallet,
       collateralMint: fresh.collateral.mint,
       debtMint: fresh.liability.mint,
@@ -1643,7 +1983,14 @@ export async function buildLoopCloseApplication({
   }
 }
 
-export async function simulateLoopApplication({ built, compiled, simulate = simulateAtomicTransaction } = {}) {
+type SimulateInputs = {
+  built: BuiltLoop
+  compiled: { tx: string }
+  simulate?: typeof simulateAtomicTransaction
+}
+export async function simulateLoopApplication(
+  { built, compiled, simulate = simulateAtomicTransaction }: SimulateInputs = {} as SimulateInputs,
+) {
   if (!built?.simulationContext) throw new LoopPreviewError('Loop simulation context is unavailable.')
   const tokenAccounts = [
     ...new Map(
@@ -1653,7 +2000,7 @@ export async function simulateLoopApplication({ built, compiled, simulate = simu
       ]),
     ).values(),
   ]
-  const simulated = await simulate({ compiled, accounts: built.simulationAccounts, tokenAccounts })
+  const simulated: LoopSimulation = await simulate({ compiled, accounts: built.simulationAccounts, tokenAccounts })
   const context = built.simulationContext
   if (context.kind === 'loop-setup') return simulated
   const accountData = simulated.accountData.get(context.positionObligationAddress)
@@ -1679,7 +2026,7 @@ export async function simulateLoopApplication({ built, compiled, simulate = simu
   }
   if (!(accountData instanceof Uint8Array))
     throw new LoopPreviewError('Simulation did not return the selected Multiply obligation account.')
-  let obligation
+  let obligation: KaminoObligation | null
   try {
     obligation = KaminoObligation.fromAccountData(
       new Map([[address(context.marketAddress), context.market]]),
@@ -1717,28 +2064,36 @@ export async function simulateLoopApplication({ built, compiled, simulate = simu
 
 // The debt accrues interest between the preview and the simulation (it read 1 base unit more seconds later): it may differ by
 // 0.01% plus 2 base units. Collateral stays exact; LTV and leverage are still checked on the simulated debt.
-export function debtWithinAccrual(simulated, authorized) {
+export function debtWithinAccrual(simulated: string | bigint, authorized: string | bigint) {
   const delta = BigInt(simulated) - BigInt(authorized)
   return (delta < 0n ? -delta : delta) <= 2n + BigInt(authorized) / 10_000n
 }
 
-export function verifyLoopApplicationSimulation({ kind, built, simulation } = {}) {
-  const context = built?.simulationContext
+export function verifyLoopApplicationSimulation({
+  kind,
+  built,
+  simulation,
+}: {
+  kind?: string
+  built?: Pick<BuiltLoop, 'feeEvents' | 'ownerTokenAccounts' | 'simulationContext'>
+  simulation?: LoopSimulation
+} = {}) {
+  const context = built?.simulationContext as PositionContext | undefined
   if (!context || context.kind !== kind || simulation?.ok !== true || simulation.positionOwner !== context.wallet)
     return false
-  const feeAccounts = new Set(built.feeEvents.map((fee) => `${fee.account}:${fee.mint}`))
+  const feeAccounts = new Set(built!.feeEvents.map((fee) => `${fee.account}:${fee.mint}`))
   const feeDeltas = simulation.tokenDeltas.filter((delta) => feeAccounts.has(`${delta.account}:${delta.mint}`))
   try {
-    verifyAtomicLoopFeeDeltas(built.feeEvents, feeDeltas)
+    verifyAtomicLoopFeeDeltas(built!.feeEvents, feeDeltas)
   } catch {
     return false
   }
   if (kind === 'loop-open') {
     // Funded in the collateral: the wallet's collateral account pays it, the debt account is never charged.
-    const fundingAccount = built.ownerTokenAccounts.find((item) => item.mint === context.collateralMint)
-    const debtAccount = built.ownerTokenAccounts.find((item) => item.mint === context.debtMint)
+    const fundingAccount = built!.ownerTokenAccounts.find((item) => item.mint === context.collateralMint)
+    const debtAccount = built!.ownerTokenAccounts.find((item) => item.mint === context.debtMint)
     // An unchanged account has no delta entry: read it as 0.
-    const deltaOf = (account, mint) =>
+    const deltaOf = (account: TokenAccount | undefined, mint: string) =>
       simulation.tokenDeltas.find((item) => item.account === account?.account && item.mint === mint)?.deltaBaseUnits ??
       '0'
     const fundingDelta = deltaOf(fundingAccount, context.collateralMint)
@@ -1753,7 +2108,7 @@ export function verifyLoopApplicationSimulation({ kind, built, simulation } = {}
     )
       return false
     try {
-      const fundingBaseUnits = BigInt(context.fundingBaseUnits)
+      const fundingBaseUnits = BigInt(context.fundingBaseUnits!)
       const fundingChange = BigInt(fundingDelta)
       // The wallet pays at most the approved funding (a swap surplus may come back); no debt token is ever taken.
       if (fundingBaseUnits <= 0n || -fundingChange > fundingBaseUnits || BigInt(debtDelta) < 0n) return false
@@ -1770,12 +2125,12 @@ export function verifyLoopApplicationSimulation({ kind, built, simulation } = {}
         !/^\d+$/.test(String(authorized.debtBaseUnits)) ||
         simulation.positionCollateralBaseUnits !== authorized.collateralBaseUnits ||
         simulation.positionCollateralCTokenBaseUnits !== authorized.collateralCTokenBaseUnits ||
-        !debtWithinAccrual(simulation.positionDebtBaseUnits, authorized.debtBaseUnits)
+        !debtWithinAccrual(simulation.positionDebtBaseUnits!, authorized.debtBaseUnits)
       )
         return false
       const collateralAmount = positiveDecimal(simulation.positionCollateralAmount, 'simulated collateral amount')
       const debtAmount = positiveDecimal(
-        new PreciseDecimal(simulation.positionDebtBaseUnits).div(
+        new PreciseDecimal(simulation.positionDebtBaseUnits!).div(
           positiveDecimal(context.liabilityMintFactor, 'liability mint factor'),
         ),
         'simulated debt amount',
@@ -1806,10 +2161,11 @@ export function verifyLoopApplicationSimulation({ kind, built, simulation } = {}
   }
   if (kind === 'loop-close') {
     const ownerDeltas = simulation.tokenDeltas.filter((item) =>
-      built.ownerTokenAccounts.some((account) => account.account === item.account && account.mint === item.mint),
+      built!.ownerTokenAccounts.some((account) => account.account === item.account && account.mint === item.mint),
     )
     const balances = simulation.obligationBalances
-    const exactZero = (value) => typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) && !/[1-9]/.test(value)
+    const exactZero = (value: unknown) =>
+      typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) && !/[1-9]/.test(value)
     const allCollateralZero =
       Array.isArray(balances?.deposits) &&
       balances.deposits.every(
@@ -1836,7 +2192,12 @@ export function verifyLoopApplicationSimulation({ kind, built, simulation } = {}
 // Quote only: never returns instructions, never simulates an economic transaction, never offers a signer path.
 // Jupiter reports a 100% impact when it has no USD price for a token (oTFY). Then the cap reads the swap's loss against
 // Kamino's oracle prices instead: how far the quoted output's value falls below the input's.
-export function leverageImpactPct(quote, input, output, marketRisk) {
+export function leverageImpactPct(
+  quote: Pick<LoopRoute, 'priceImpactPct' | 'inputAmountBaseUnits' | 'outputAmountBaseUnits'> | null | undefined,
+  input: Pick<Token, 'decimals'>,
+  output: Pick<Token, 'decimals'>,
+  marketRisk: { liabilityPriceUsd: string | number; collateralPriceUsd: string | number },
+) {
   if (!quote) return Infinity
   if (quote.priceImpactPct < 100) return quote.priceImpactPct
   const paid = (Number(quote.inputAmountBaseUnits) / 10 ** input.decimals) * Number(marketRisk.liabilityPriceUsd)
@@ -1847,7 +2208,13 @@ export function leverageImpactPct(quote, input, output, marketRisk) {
 // What Kamino will still lend from a reserve right now, in token units: its free liquidity, its borrow cap and its
 // "no borrowing above X% utilization" limit (0 = none). A loop asking for more fails its simulation (6008 / 6098), so
 // the preview says so before the click.
-export function borrowCapacity({ available, borrowed, totalSupply, borrowLimit, utilizationLimitPct }) {
+export function borrowCapacity({
+  available,
+  borrowed,
+  totalSupply,
+  borrowLimit,
+  utilizationLimitPct,
+}: Record<'available' | 'borrowed' | 'totalSupply' | 'borrowLimit' | 'utilizationLimitPct', number>) {
   let capacity = available
   if (borrowLimit > 0) capacity = Math.min(capacity, borrowLimit - borrowed)
   if (utilizationLimitPct > 0) capacity = Math.min(capacity, (totalSupply * utilizationLimitPct) / 100 - borrowed)
@@ -1855,25 +2222,41 @@ export function borrowCapacity({ available, borrowed, totalSupply, borrowLimit, 
 }
 
 // The leverage whose debt fits `capacity`, for the same funding: debt grows with (L - 1). Floored to 0.1x.
-export function leverageWithin(capacity, needed, leverage) {
+export function leverageWithin(capacity: number, needed: number, leverage: number) {
   if (!(needed > 0) || !(leverage > 1)) return null
   return Math.floor((1 + ((leverage - 1) * capacity) / needed) * 10) / 10
 }
 
-export async function buildReadOnlyLoopPreview({
-  marketId,
-  wallet,
-  fundingAmount,
-  leverage,
-  snapshot,
-  strategy,
-  now = Date.now(),
-  signal,
-  onApplicationContext,
-  localForkSimulation = false,
-  localForkRpcUrl,
-  localRouteProgramVerifier,
-} = {}) {
+type ReadOnlyPreviewInputs = {
+  marketId: string
+  wallet?: string | null
+  fundingAmount: string
+  leverage: number
+  snapshot?: Pick<Snapshot, 'reserves'> | null
+  strategy?: LoopStrategy | null
+  now?: number
+  signal?: AbortSignal
+  onApplicationContext?: (context: ApplicationContext) => void | Promise<void>
+  localForkSimulation?: boolean
+  localForkRpcUrl?: string
+  localRouteProgramVerifier?: RouteVerifier
+}
+export async function buildReadOnlyLoopPreview(
+  {
+    marketId,
+    wallet,
+    fundingAmount,
+    leverage,
+    snapshot,
+    strategy,
+    now = Date.now(),
+    signal,
+    onApplicationContext,
+    localForkSimulation = false,
+    localForkRpcUrl,
+    localRouteProgramVerifier,
+  }: ReadOnlyPreviewInputs = {} as ReadOnlyPreviewInputs,
+): Promise<LoopPreview> {
   const loop = loopByMarket(marketId)
   if (!loop) throw new LoopPreviewError('Unknown loop strategy.')
   const collateral = TOKENS[loop.collateral]
@@ -1882,7 +2265,7 @@ export async function buildReadOnlyLoopPreview({
   const feeAccount = configuredFeeAccountForMint(collateral.mint)
   const strategyView = strategy ?? { enabled: false, unavailableReasons: [], carry: { estimatedCarryPct: null } }
   const reserves = snapshot?.reserves?.[marketId] ?? {}
-  const snapshotPrice = (token) =>
+  const snapshotPrice = (token: Token) =>
     Number(reserves[token.token_id]?.price) > 0 ? Number(reserves[token.token_id].price) : token.price
   const limits = {
     fundingPriceUsd: snapshotPrice(collateral),
@@ -1910,7 +2293,7 @@ export async function buildReadOnlyLoopPreview({
   const marketRisk = loopSdkMarketRisk(collReserve, debtReserve)
   const marketBlockTime = Number(live.now?.blockTime)
   const taker = wallet || '11111111111111111111111111111111'
-  const validatePreviewRoute = async (request, built) => {
+  const validatePreviewRoute: RouteValidator = async (request, built) => {
     if (!localForkSimulation) return validateProviderSwapInstructions(request, built)
     if (typeof localRouteProgramVerifier !== 'function' || !(await localRouteProgramVerifier(built))) {
       throw new LoopPreviewError(
@@ -1975,7 +2358,7 @@ export async function buildReadOnlyLoopPreview({
     maxBorrowLtvPct: marketRisk.maxBorrowLtvPct,
     liquidationLtvPct: marketRisk.liquidationLtvPct,
   }
-  const result = {
+  const result: LoopPreview = {
     ...buildLoopPreview({
       fundingAmount,
       leverage,
@@ -1996,7 +2379,7 @@ export async function buildReadOnlyLoopPreview({
         debtBorrowAmount: sdkPreview.initialInputs.calcs.debtTokenToBorrow,
         borrowFeeRatio: debtReserve.getBorrowFee(),
         liabilityPriceUsd: marketRisk.liabilityPriceUsd,
-        flashBorrowAmount: sdkPreview.initialInputs.calcs.flashBorrowInCollToken,
+        flashBorrowAmount: (sdkPreview.initialInputs.calcs as DepositLeverageCalcsResult).flashBorrowInCollToken,
         flashFeeRatio: sdkPreview.flashLoanInfo.flashLoanFee,
       },
     }),
@@ -2011,8 +2394,8 @@ export async function buildReadOnlyLoopPreview({
       leverageSwapMinimumOutputBaseUnits: sdkPreview.swapInputs.minOutAmountLamports?.toString() ?? null,
     },
   }
-  const n = (value) => (typeof value === 'number' ? value : Number(String(value)))
-  const tokens = (value) => n(value) / n(debtReserve.getMintFactor())
+  const n = (value: unknown) => (typeof value === 'number' ? value : Number(String(value)))
+  const tokens = (value: unknown) => n(value) / n(debtReserve.getMintFactor())
   const capacity = borrowCapacity({
     available: tokens(debtReserve.getLiquidityAvailableAmount()),
     borrowed: tokens(debtReserve.getBorrowedAmount()),
@@ -2025,8 +2408,8 @@ export async function buildReadOnlyLoopPreview({
   // Multiply flash-borrows the collateral itself (flashBorrowType 'coll'), so the collateral reserve must hold that much
   // right now too: a collateral-only reserve holds just its depositors' tokens (Kamino 6008 otherwise, at the build).
   const flashAvailable = n(collReserve.getLiquidityAvailableAmount()) / n(collReserve.getMintFactor())
-  const flashNeeded = n(sdkPreview.initialInputs.calcs.flashBorrowInCollToken)
-  const blocked = (code, have, need, name, intro) => {
+  const flashNeeded = n((sdkPreview.initialInputs.calcs as DepositLeverageCalcsResult).flashBorrowInCollToken)
+  const blocked = (code: string, have: number, need: number, name: string, intro: string) => {
     // Swap costs grow a little faster than leverage: suggest against 98% of what is there, so the suggestion fits.
     const fits = leverageWithin(have * 0.98, need, Number(leverage))
     result.available = false
@@ -2034,7 +2417,7 @@ export async function buildReadOnlyLoopPreview({
       ...(result.unavailableReasons ?? []),
       {
         code,
-        message: `${intro} ${have.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${name} in this market right now${fits >= 1.1 ? `: try ${fits}× or less, or a smaller amount.` : '. Try again later.'}`,
+        message: `${intro} ${have.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${name} in this market right now${fits! >= 1.1 ? `: try ${fits}× or less, or a smaller amount.` : '. Try again later.'}`,
       },
     ]
   }

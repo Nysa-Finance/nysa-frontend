@@ -1,24 +1,98 @@
-// @ts-nocheck
-import { TRANSACTION_SIZE_LIMIT, getTransactionDecoder, isAddress } from '@solana/kit'
-import { createSwapIntentStore, TransactionIntentError } from './tx-intent.ts'
+import { TRANSACTION_SIZE_LIMIT, getTransactionDecoder, isAddress, type ReadonlyUint8Array } from '@solana/kit'
+import { createSwapIntentStore, TransactionIntentError, type Intent, type IntentStore } from './tx-intent.ts'
 import { loopByMarket } from '../shared/config.ts'
+import type { Reason } from './strategy.ts'
+
+// The fields this service checks itself; the builders see the whole preview and position.
+type PreviewBasis = {
+  id: string
+  wallet: string
+  marketId: string
+  fundingAmount: string
+  leverage: string | number
+  expiresAt: number
+  available: boolean
+  unavailableReasons?: Reason[]
+  carry?: { acknowledgementKey?: string | null; requiresAcknowledgement?: boolean } | null
+}
+type PositionBasis = {
+  id?: string
+  wallet?: string
+  market: { id?: string }
+  obligation: { type: string; address: string }
+}
+type Context<Preview, Position> = {
+  kind: string
+  wallet: string
+  market: string
+  preview: Preview | null // opens only
+  position: Position | null // closes only
+  previewAcknowledgementValid: boolean
+}
+type WalletMarket = { wallet: string; market: string }
+// What a builder returns and what its simulation reports differ by action: `any` here, checked below and by the builders.
+type Built = any
+type Compiled = { tx: string; messageBytes: ReadonlyUint8Array; size: number; minContextSlot?: number }
+type Simulation = any
+type ServiceDependencies<Preview, Position, Sent> = {
+  readiness: (
+    input: Omit<Context<Preview, Position>, 'kind' | 'wallet' | 'market'> & {
+      action: string
+      request: any
+      phase: string
+    },
+  ) => Promise<{ executionEnabled?: boolean; unavailableReasons?: Reason[] }>
+  getPreview: (id: string) => Promise<Preview | null>
+  getPosition: (input: WalletMarket & { positionId: string }) => Promise<Position | null>
+  metadataReady?: (input: WalletMarket) => Promise<boolean>
+  setupRequired?: (input: WalletMarket) => Promise<boolean>
+  buildOpen: (input: Context<Preview, Position> & { request: any }) => Promise<Built>
+  buildClose: (input: Context<Preview, Position> & { request: any }) => Promise<Built>
+  buildSetup: (input: Context<Preview, Position> & { request: any }) => Promise<Built>
+  compile: (input: {
+    wallet: string
+    market: string
+    instructions: any[]
+    lookupTables?: string[]
+    built: Built
+  }) => Promise<Compiled>
+  simulate: (
+    input: Context<Preview, Position> & { request: any; built: Built; compiled: Compiled },
+  ) => Promise<Simulation>
+  verifySimulation: (
+    input: Context<Preview, Position> & { request: any; built: Built; compiled: Compiled; simulation: Simulation },
+  ) => Promise<boolean>
+  intentStore?: IntentStore | null
+  decodeMessage?: (tx: string) => ReadonlyUint8Array | Promise<ReadonlyUint8Array>
+  authorize?: (input: Context<Preview, Position> & { intent: Intent }) => Promise<boolean>
+  authorizeSetup?: (input: WalletMarket & { intent: Intent }) => Promise<boolean>
+  send: (input: { tx: string; wallet: string; intent: Intent }) => Promise<Sent>
+  onBuild?: (wallet: string) => void | Promise<void>
+  now?: () => number
+}
+type SignedLoop = { tx: string; wallet: string; intentId: string }
 
 const ACTIONS = new Set(['loop-open', 'loop-close', 'loop-setup'])
 const messageDecoder = getTransactionDecoder()
 
 export class LoopExecutionError extends Error {
-  constructor(message, { status = 400, unavailableReasons = [] } = {}) {
+  declare status: number
+  declare unavailableReasons: Reason[]
+  constructor(
+    message: string,
+    { status = 400, unavailableReasons = [] }: { status?: number; unavailableReasons?: Reason[] } = {},
+  ) {
     super(message)
     this.status = status
     this.unavailableReasons = unavailableReasons
   }
 }
 
-function invalid(message) {
+function invalid(message: string): never {
   throw new LoopExecutionError(message)
 }
 
-function unavailable(reasons = []) {
+function unavailable(reasons: Reason[] = []): never {
   const safeReasons =
     Array.isArray(reasons) && reasons.length
       ? reasons
@@ -29,7 +103,7 @@ function unavailable(reasons = []) {
   })
 }
 
-function assertAtomicBuilderResult(built) {
+function assertAtomicBuilderResult(built: Built) {
   if (
     built?.atomic !== true ||
     Array.isArray(built?.transactions) ||
@@ -46,7 +120,7 @@ function assertAtomicBuilderResult(built) {
     invalid('Loop transaction lookup tables are invalid.')
 }
 
-function assertOwnerPosition(position, wallet, market, positionId) {
+function assertOwnerPosition(position: PositionBasis | null, wallet: string, market: string, positionId: string) {
   if (!position || position.id !== positionId || position.wallet !== wallet) {
     throw new LoopExecutionError('The selected Multiply position is not owned by this wallet.')
   }
@@ -59,7 +133,7 @@ function assertOwnerPosition(position, wallet, market, positionId) {
   }
 }
 
-function decodeMessageBytes(tx) {
+function decodeMessageBytes(tx: string) {
   if (typeof tx !== 'string' || tx.length > 100_000) throw new LoopExecutionError('Invalid signed loop transaction.')
   try {
     return messageDecoder.decode(Uint8Array.from(Buffer.from(tx, 'base64'))).messageBytes
@@ -69,26 +143,28 @@ function decodeMessageBytes(tx) {
 }
 
 // Compiles and authorizes one exact atomic message only.
-export function createLoopExecutionService({
-  readiness,
-  getPreview,
-  getPosition,
-  metadataReady = async () => true,
-  setupRequired = async () => true,
-  buildOpen,
-  buildClose,
-  buildSetup,
-  compile,
-  simulate,
-  verifySimulation,
-  intentStore = null,
-  decodeMessage = decodeMessageBytes,
-  authorize = async () => true,
-  authorizeSetup = async () => false,
-  send,
-  onBuild = async () => {},
-  now = Date.now,
-} = {}) {
+export function createLoopExecutionService<Preview extends PreviewBasis, Position extends PositionBasis, Sent>(
+  {
+    readiness,
+    getPreview,
+    getPosition,
+    metadataReady = async () => true,
+    setupRequired = async () => true,
+    buildOpen,
+    buildClose,
+    buildSetup,
+    compile,
+    simulate,
+    verifySimulation,
+    intentStore = null,
+    decodeMessage = decodeMessageBytes,
+    authorize = async () => true,
+    authorizeSetup = async () => false,
+    send,
+    onBuild = async () => {},
+    now = Date.now,
+  }: ServiceDependencies<Preview, Position, Sent> = {} as ServiceDependencies<Preview, Position, Sent>,
+) {
   const intents = intentStore ?? createSwapIntentStore({ now })
   if (
     [
@@ -119,15 +195,15 @@ export function createLoopExecutionService({
     )
   }
 
-  async function resolveRequest(body, phase) {
+  async function resolveRequest(body: any, phase: string): Promise<Context<Preview, Position>> {
     const { kind, wallet, market } = body ?? {}
     if (!ACTIONS.has(kind)) invalid('Unsupported loop action.')
     if (typeof wallet !== 'string' || !isAddress(wallet)) invalid('Invalid wallet address.')
     if (!loopByMarket(market)) invalid('Unknown loop strategy.')
     if (kind === 'loop-setup')
       return { kind, wallet, market, preview: null, position: null, previewAcknowledgementValid: false }
-    let preview = null
-    let position = null
+    let preview: Preview | null = null
+    let position: Position | null = null
     let previewAcknowledgementValid = false
     if (kind === 'loop-open') {
       if (typeof body.previewId !== 'string' || !body.previewId)
@@ -183,7 +259,7 @@ export function createLoopExecutionService({
     return { kind, wallet, market, preview, position, previewAcknowledgementValid }
   }
 
-  async function build(body) {
+  async function build(body: any) {
     const context = await resolveRequest(body, 'build')
     const buildAction =
       context.kind === 'loop-open' ? buildOpen : context.kind === 'loop-close' ? buildClose : buildSetup
@@ -232,15 +308,15 @@ export function createLoopExecutionService({
         routeProgramIdsByLabel: built.routeProgramIdsByLabel ?? {},
         ...(context.kind === 'loop-open'
           ? {
-              previewId: context.preview.id,
+              previewId: context.preview!.id,
               amount: body.amount,
               leverage: Number(body.leverage),
               acknowledgementKey: context.previewAcknowledgementValid
-                ? (context.preview.carry?.acknowledgementKey ?? null)
+                ? (context.preview!.carry?.acknowledgementKey ?? null)
                 : null,
             }
           : context.kind === 'loop-close'
-            ? { positionId: context.position.id, obligationAddress: context.position.obligation.address }
+            ? { positionId: context.position!.id, obligationAddress: context.position!.obligation.address }
             : {}),
       },
     })
@@ -255,11 +331,11 @@ export function createLoopExecutionService({
     }
   }
 
-  async function sendSigned({ tx, wallet, intentId } = {}) {
+  async function sendSigned({ tx, wallet, intentId }: SignedLoop = {} as SignedLoop) {
     if (typeof wallet !== 'string' || !isAddress(wallet) || typeof intentId !== 'string')
       invalid('Invalid signed loop request.')
     const messageBytes = await decodeMessage(tx)
-    let intent
+    let intent: Intent
     try {
       intent = intents.assertAndConsume(intentId, wallet, messageBytes)
     } catch (error) {
@@ -295,8 +371,8 @@ export function createLoopExecutionService({
     const context = await resolveRequest(body, 'relay')
     if (
       context.kind === 'loop-open' &&
-      (context.preview.id !== metadata.previewId ||
-        (context.previewAcknowledgementValid ? (context.preview.carry?.acknowledgementKey ?? null) : null) !==
+      (context.preview!.id !== metadata.previewId ||
+        (context.previewAcknowledgementValid ? (context.preview!.carry?.acknowledgementKey ?? null) : null) !==
           metadata.acknowledgementKey)
     ) {
       throw new LoopExecutionError('Loop preview authorization changed after wallet signing. Rebuild the action.', {
@@ -305,8 +381,8 @@ export function createLoopExecutionService({
     }
     if (
       context.kind === 'loop-close' &&
-      (context.position.id !== metadata.positionId ||
-        context.position.obligation.address !== metadata.obligationAddress)
+      (context.position!.id !== metadata.positionId ||
+        context.position!.obligation.address !== metadata.obligationAddress)
     ) {
       throw new LoopExecutionError('Multiply position ownership changed after wallet signing. Rebuild the action.', {
         status: 503,
