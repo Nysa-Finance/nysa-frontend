@@ -187,7 +187,7 @@ function publishRead(r: MarketRead) {
   for (const fn of listeners) fn(snapshot)
 }
 
-export function getLive(m: Market) {
+export function getLive(m: Pick<Market, 'id'>) {
   const l = live.get(m.id)
   if (!l) throw new Error('Market data is still loading, try again in a few seconds')
   return l

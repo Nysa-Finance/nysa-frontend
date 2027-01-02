@@ -4,7 +4,7 @@ import type { ReserveMetrics } from './market.ts'
 
 export const LOOP_PREVIEW_MAX_AGE_MS = 150_000 // a preview lives 90s, and its snapshot may be older than the preview
 
-type Carry = {
+export type Carry = {
   estimatedCarryPct?: string | number | null
   assumptions?: Record<string, unknown> | null
   requiresAcknowledgement?: boolean

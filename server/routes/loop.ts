@@ -1,16 +1,16 @@
-// @ts-nocheck
 // Leveraged loops (Kamino Multiply): release gates, strategies, read-only previews, build and relay of open, close and
 // the one-time Kamino metadata setup.
 import { randomUUID } from 'node:crypto'
+import type { ServerResponse } from 'node:http'
 import { isAddress } from '@solana/kit'
 import { PROGRAM_ID as KAMINO_LENDING_PROGRAM_ID } from '@kamino-finance/klend-sdk'
-import { getSnapshot, refreshMarketForExecution } from '../market.ts'
+import { getSnapshot, refreshMarketForExecution, type ReserveMetrics, type Snapshot } from '../market.ts'
 import { getAccount } from '../account.ts'
 import { compileAtomicTransaction, sendSigned, UserError } from '../tx.ts'
 import { read, HISTORY } from '../storage.ts'
 import { priceApy } from '../../shared/finance.ts'
 import { DEFAULT_LOOP_LIMITS } from '../../shared/loop-policy.ts'
-import { LOOP_ENABLED, LOOPS, TOKENS, loopByMarket, loopMarket } from '../../shared/config.ts'
+import { LOOP_ENABLED, LOOPS, TOKENS, loopByMarket, loopMarket, type Loop } from '../../shared/config.ts'
 import { evaluateLoopActionReadiness, evaluateLoopStrategy, LOOP_ALLOWED_MARKET_IDS } from '../strategy.ts'
 import {
   LoopPreviewError,
@@ -24,6 +24,9 @@ import {
   simulateLoopApplication,
   verifyLoopApplicationSimulation,
   verifyLoopMetadataSetupSimulation,
+  type ApplicationContext,
+  type LoopPosition,
+  type LoopPreview,
 } from '../loop.ts'
 import { configuredFeeAccountForMint } from '../swap.ts'
 import {
@@ -52,7 +55,7 @@ import {
   validateSwapRouteForCurrentNetwork,
   verifyLocalForkRoute,
 } from '../execution-mode.ts'
-import { blocked, jsonBody, limited, send } from '../http.ts'
+import { blocked, jsonBody, limited, send, type Route } from '../http.ts'
 
 export const LOOP_KINDS = new Set(['loop-open', 'loop-close', 'loop-setup'])
 
@@ -69,36 +72,38 @@ export const LOOP_WALLETS = new Set(
 export const loopOn = LOOP_ENABLED || LOOP_WALLETS.size > 0
 // A betaOnly loop (config.ts) stays with LOOP_WALLETS even once loops are released to everyone.
 export const loopOpenTo = (wallet?: string | null, marketId?: string) =>
-  (LOOP_ENABLED && !loopByMarket(marketId)?.betaOnly) || LOOP_WALLETS.has(wallet)
+  (LOOP_ENABLED && !loopByMarket(marketId)?.betaOnly) || LOOP_WALLETS.has(wallet!)
 const LOOP_NOT_ENABLED = { error: 'Loop is not available for this wallet yet.' }
 // A loop runs under the private-beta approval (LOOP_WALLETS stand in for the risk owner and the fork-verified gates)
 // while loops are off, and always for a betaOnly loop (oTFY). A loop released to everyone (LOOP_ENABLED) runs under
 // the named risk approval instead: NYSA_LOOP_RISK_OWNER and NYSA_LOOP_RISK_APPROVED_AT, which also stand for its
 // passed fork checks. Without them a released loop stays closed.
-const loopUnderBeta = (marketId) => (!LOOP_ENABLED || !!loopByMarket(marketId)?.betaOnly) && LOOP_WALLETS.size > 0
+const loopUnderBeta = (marketId: string) =>
+  (!LOOP_ENABLED || !!loopByMarket(marketId)?.betaOnly) && LOOP_WALLETS.size > 0
 const releaseApproved = () =>
   !!process.env.NYSA_LOOP_RISK_OWNER?.trim() &&
   Number.isFinite(Date.parse(process.env.NYSA_LOOP_RISK_APPROVED_AT ?? ''))
-const loopGatesPassed = (marketId) => loopUnderBeta(marketId) || (LOOP_ENABLED && releaseApproved())
+const loopGatesPassed = (marketId: string) => loopUnderBeta(marketId) || (LOOP_ENABLED && releaseApproved())
 const LOOP_MAX_FUNDING = Number(process.env.LOOP_MAX_FUNDING) > 0 ? Number(process.env.LOOP_MAX_FUNDING) : null
 // Loops are funded in their collateral, so the cap is its dollar value at the market's oracle price.
-const overLoopCap = (amount, marketId) => {
+const overLoopCap = (amount: unknown, marketId: string) => {
   if (LOOP_MAX_FUNDING == null) return false
-  const collateral = loopByMarket(marketId).collateral
-  const price = Number(getSnapshot()?.reserves?.[marketId]?.[collateral]?.price) || TOKENS[collateral].price
+  const collateral = loopByMarket(marketId)!.collateral
+  const price = Number(getSnapshot()?.reserves?.[marketId]?.[collateral]?.price) || TOKENS[collateral].price!
   return Number(amount) * price > LOOP_MAX_FUNDING
 }
 // A loop is funded in its collateral, so an amount may carry up to that token's decimals (oTFY has 9), as the panel
 // lets you type and as Jupiter truncates: more would not fit in base units.
-const loopAmountValid = (amount, marketId) =>
+const loopAmountValid = (amount: unknown, marketId: string) =>
   typeof amount === 'string' &&
-  new RegExp(`^\\d+(?:\\.\\d{1,${TOKENS[loopByMarket(marketId).collateral].decimals}})?$`).test(amount)
+  new RegExp(`^\\d+(?:\\.\\d{1,${TOKENS[loopByMarket(marketId)!.collateral].decimals}})?$`).test(amount)
 const LOOP_CAP_ERROR = () => `Loops are capped at $${LOOP_MAX_FUNDING} during the beta.`
 
 // A `priceYield` collateral (USDY) earns through its price, not Kamino's supply APR, so the loop's carry adds it: the
 // annualized rise of the oracle price the snapshot records. Until a week of prices exists, <TOKEN>_APY (e.g. USDY_APY,
 // the issuer's published rate) if set; otherwise it is left out of the carry.
-const envApy = (loop) => {
+type PriceYield = { apy: number; source: string } | null
+const envApy = (loop: Loop): PriceYield => {
   const value = process.env[`${TOKENS[loop.collateral].name.toUpperCase()}_APY`]
   return value && Number.isFinite(Number(value)) ? { apy: Number(value), source: 'env' } : null
 }
@@ -110,7 +115,7 @@ async function loadPriceYields() {
       const measured = priceApy(history.tokens?.[loopMarket(loop).reserves[loop.collateral]]?.points ?? [])
       priceYields.set(loop.market, measured != null ? { apy: measured, source: 'price' } : envApy(loop))
     }
-  } catch (error) {
+  } catch (error: any) {
     console.warn('[loop] price yield unavailable', error?.message)
   }
 }
@@ -118,9 +123,10 @@ if (loopOn) {
   loadPriceYields()
   setInterval(loadPriceYields, 3_600_000).unref()
 }
-const loopReserves = (snapshot, marketId) => {
+type LoopReserves = Record<string, ReserveMetrics & { nativeApy?: number | null; nativeApySource?: string | null }>
+const loopReserves = (snapshot: Snapshot | null, marketId: string): LoopReserves => {
   const reserves = snapshot?.reserves?.[marketId] ?? {}
-  const { collateral } = loopByMarket(marketId)
+  const { collateral } = loopByMarket(marketId)!
   const yieldOf = priceYields.get(marketId)
   return reserves[collateral]
     ? {
@@ -133,19 +139,19 @@ const loopReserves = (snapshot, marketId) => {
       }
     : reserves
 }
-const loopFeeAccountsConfigured = (marketId) =>
-  !!configuredFeeAccountForMint(TOKENS[loopByMarket(marketId).collateral].mint) &&
-  !!configuredFeeAccountForMint(TOKENS[loopByMarket(marketId).debt].mint) &&
+const loopFeeAccountsConfigured = (marketId: string) =>
+  !!configuredFeeAccountForMint(TOKENS[loopByMarket(marketId)!.collateral].mint) &&
+  !!configuredFeeAccountForMint(TOKENS[loopByMarket(marketId)!.debt].mint) &&
   !!process.env.SWAP_FEE_TREASURY_AUTHORITY
 
 // Loop exits use the same route/program/fee/fork gates as swaps, but do not depend on new-entry allocation policy.
-function currentLoopRouteReadiness(marketId) {
+function currentLoopRouteReadiness(marketId: string) {
   const snapshot = getSnapshot()
   const snapshotFresh =
     Number.isFinite(snapshot?.updatedAt) &&
-    snapshot.updatedAt > 0 &&
-    Date.now() >= snapshot.updatedAt &&
-    Date.now() - snapshot.updatedAt <= 60_000
+    snapshot!.updatedAt > 0 &&
+    Date.now() >= snapshot!.updatedAt &&
+    Date.now() - snapshot!.updatedAt <= 60_000
   const localExecution = localForkProgramEvidenceReady()
   const forkProof = localExecution || loopGatesPassed(marketId)
   const routeReadiness = swapReadiness({
@@ -167,11 +173,11 @@ function currentLoopRouteReadiness(marketId) {
   return routeReadiness
 }
 
-function loopStrategyForAction(snapshot, marketId, leverage = 1.5) {
+function loopStrategyForAction(snapshot: Snapshot | null, marketId: string, leverage = 1.5) {
   const localExecution = localForkProgramEvidenceReady()
   return evaluateLoopStrategy({
     marketId,
-    market: loopMarket(loopByMarket(marketId)),
+    market: loopMarket(loopByMarket(marketId)!),
     allowedMarketIds: LOOP_ALLOWED_MARKET_IDS,
     vaults: snapshot?.vaults ?? {},
     reserves: loopReserves(snapshot, marketId),
@@ -189,7 +195,13 @@ function loopStrategyForAction(snapshot, marketId, leverage = 1.5) {
   })
 }
 
-function currentLoopActionReadiness(body, { previewAcknowledgementValid = false, positionVerified = false } = {}) {
+function currentLoopActionReadiness(
+  body: any,
+  {
+    previewAcknowledgementValid = false,
+    positionVerified = false,
+  }: { previewAcknowledgementValid?: boolean; positionVerified?: boolean } = {},
+) {
   if (localForkDappEnabled && !isLocalWallet(body.wallet)) {
     return {
       executionEnabled: false,
@@ -213,13 +225,22 @@ function currentLoopActionReadiness(body, { previewAcknowledgementValid = false,
   })
 }
 
-const loopPreviews = new Map()
+type StoredPreview = LoopPreview & {
+  id: string
+  wallet: string
+  marketId: string
+  fundingAmount: string
+  leverage: number
+  expiresAt: number
+  applicationContext: ApplicationContext
+}
+const loopPreviews = new Map<string, StoredPreview>()
 // Time to review and approve in the wallet; the transaction's own minimum swap output and Kamino's checks still bind.
 const loopIntentStore = createSwapIntentStore({
   ttlMs: LOOP_SIGNING_WINDOW_MS,
   messageMatcher: loopSetupMessageMatchesIgnoringBlockhash,
 })
-function activeLoopPreview(id) {
+function activeLoopPreview(id: string) {
   const preview = loopPreviews.get(id)
   if (!preview || Date.now() >= preview.expiresAt) {
     loopPreviews.delete(id)
@@ -227,19 +248,19 @@ function activeLoopPreview(id) {
   }
   return preview
 }
-const loopExecution = createLoopExecutionService({
+const loopExecution = createLoopExecutionService<StoredPreview, LoopPosition, Awaited<ReturnType<typeof sendSigned>>>({
   readiness: async ({ action, request, preview, position, previewAcknowledgementValid }) => {
     const snapshot = action === 'loop-open' ? await refreshMarketForExecution() : null
     const strategy =
-      action === 'loop-open' ? loopStrategyForAction(snapshot, request.market, Number(preview.leverage)) : null
+      action === 'loop-open' ? loopStrategyForAction(snapshot, request.market, Number(preview!.leverage)) : null
     const currentCarry = strategy?.carry
     const previewCarry = preview?.carry
     const now = Date.now()
     const snapshotFresh =
       Number.isFinite(snapshot?.updatedAt) &&
-      snapshot.updatedAt > 0 &&
-      now >= snapshot.updatedAt &&
-      now - snapshot.updatedAt <= LOOP_PREVIEW_MAX_AGE_MS
+      snapshot!.updatedAt > 0 &&
+      now >= snapshot!.updatedAt &&
+      now - snapshot!.updatedAt <= LOOP_PREVIEW_MAX_AGE_MS
     const currentMarketRisk = loopMarketRiskFromSnapshot(snapshot, request.market)
     if (
       action === 'loop-open' &&
@@ -271,7 +292,7 @@ const loopExecution = createLoopExecutionService({
   getPreview: async (id) => activeLoopPreview(id),
   getPosition: async ({ wallet, positionId }) => {
     const account = await getAccount(wallet, true)
-    return account.loopPositions.find((position) => position.id === positionId) ?? null
+    return account.loopPositions.find((position: any) => position.id === positionId) ?? null
   },
   metadataReady: async ({ wallet, market }) => !(await loopMetadataStatus({ wallet, market })).required,
   setupRequired: async ({ wallet, market }) => (await loopMetadataStatus({ wallet, market })).required,
@@ -280,13 +301,13 @@ const loopExecution = createLoopExecutionService({
       wallet,
       amount: request.amount,
       leverage: request.leverage,
-      preview,
+      preview: preview!,
       validateRoute: validateSwapRouteForCurrentNetwork,
     }),
   buildClose: ({ wallet, position }) =>
     buildLoopCloseApplication({
       wallet,
-      position,
+      position: position!,
       validateRoute: validateSwapRouteForCurrentNetwork,
       localForkSimulation: localForkDappEnabled,
       localForkRpcUrl: RPC_URL,
@@ -296,7 +317,7 @@ const loopExecution = createLoopExecutionService({
   compile: ({ lookupTables = [], market, ...rest }) =>
     compileAtomicTransaction({
       ...rest,
-      lookupTables: [...lookupTables, loopByMarket(market).lookupTable].filter(Boolean),
+      lookupTables: [...lookupTables, loopByMarket(market)!.lookupTable].filter(Boolean),
     }),
   simulate: simulateLoopApplication,
   verifySimulation: async ({ kind, ...context }) =>
@@ -321,7 +342,7 @@ const loopExecution = createLoopExecutionService({
 })
 
 // The loop part of POST /api/tx (lending.ts): its own validation, then the build. Returns true once it has answered.
-export function loopTxRefused(res, b) {
+export function loopTxRefused(res: ServerResponse, b: any) {
   if (!loopOpenTo(b.wallet, b.market)) return (send(res, 403, LOOP_NOT_ENABLED), true)
   if (localForkDappEnabled && !isLocalWallet(b.wallet)) {
     send(res, 503, {
@@ -348,7 +369,7 @@ export function loopTxRefused(res, b) {
   return false
 }
 
-export async function buildLoopTx(res, b) {
+export async function buildLoopTx(res: ServerResponse, b: any) {
   try {
     return send(
       res,
@@ -377,7 +398,7 @@ export async function buildLoopTx(res, b) {
   }
 }
 
-export const loopRoutes = [
+export const loopRoutes: Route[] = [
   [
     'GET',
     /^\/api\/loop-strategies$/,
@@ -412,14 +433,14 @@ export const loopRoutes = [
     /^\/api\/loop-setup-status$/,
     async (req, res) => {
       if (limited(req, 'loop-setup-status', 10)) return send(res, 429, { error: 'Too many requests' })
-      const wallet = new URL(req.url, 'http://localhost').searchParams.get('wallet')
+      const wallet = new URL(req.url!, 'http://localhost').searchParams.get('wallet')
       if (!wallet || !isAddress(wallet)) return send(res, 400, { error: 'Invalid wallet address' })
       if (!loopOpenTo(wallet)) return send(res, 403, LOOP_NOT_ENABLED)
       if (blocked(res, wallet, { failClosed: true })) return
       // Kamino's UserMetadata is one per wallet, whichever market reads it.
       try {
         return send(res, 200, { ...(await loopMetadataStatus({ wallet, market: LOOPS[0].market })), readOnly: true })
-      } catch (error) {
+      } catch (error: any) {
         console.warn('[loop] metadata status unavailable', error?.message)
         return send(res, 503, { error: 'Kamino metadata setup status is unavailable.' })
       }
@@ -445,7 +466,7 @@ export const loopRoutes = [
       const snapshot = getSnapshot()
       const strategy = loopStrategyForAction(snapshot, body.marketId, leverage)
       const previewId = randomUUID()
-      let applicationContext = null
+      let applicationContext: ApplicationContext | null = null
       try {
         return await runWithRequestAbortSignal(req, res, async (signal) => {
           try {
@@ -523,7 +544,7 @@ export const loopRoutes = [
               readOnly: true,
               executionMode: executionMode,
             })
-          } catch (error) {
+          } catch (error: any) {
             if (signal.aborted || res.destroyed) return
             console.warn('[loop] preview unavailable', error?.message)
             return send(res, 200, {

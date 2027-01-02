@@ -217,7 +217,7 @@ export const LOOPS: Loop[] = [
   },
 ]
 export const loopById = (id: string) => LOOPS.find((l) => l.id === id)
-export const loopByMarket = (marketId: string) => LOOPS.find((l) => l.market === marketId)
+export const loopByMarket = (marketId?: string | null) => LOOPS.find((l) => l.market === marketId)
 
 // Kamino markets Nysa doesn't curate where a loop runs: the server reads them like LIVE ones (reserves, positions,
 // price history), but they have no page, no Borrow row and no supply or borrow through Nysa.

@@ -59,6 +59,7 @@ import { relaySignedTransaction } from './send-safety.ts'
 import { obligationPair } from './positions.ts'
 import { chainError } from './errors.ts'
 import { txErrors } from './tx-errors.ts'
+import type { Instruction } from '@solana/kit'
 import type { IntentStore } from './tx-intent.ts'
 
 const require = createRequire(import.meta.url)
@@ -179,7 +180,15 @@ async function compile(owner, ixs, luts, units = MAX_CU) {
   }
 }
 
-export async function compileAtomicTransaction({ wallet, instructions, lookupTables = [] } = {}) {
+export async function compileAtomicTransaction({
+  wallet,
+  instructions,
+  lookupTables = [],
+}: {
+  wallet?: string
+  instructions?: readonly Instruction[]
+  lookupTables?: readonly (string | { address?: unknown })[]
+} = {}) {
   if (
     typeof wallet !== 'string' ||
     !Array.isArray(instructions) ||
@@ -199,7 +208,15 @@ export async function compileAtomicTransaction({ wallet, instructions, lookupTab
   return compiled
 }
 
-export async function simulateAtomicTransaction({ compiled, accounts = [], tokenAccounts = [] } = {}) {
+export async function simulateAtomicTransaction({
+  compiled,
+  accounts = [],
+  tokenAccounts = [],
+}: {
+  compiled?: { tx: string }
+  accounts?: string[]
+  tokenAccounts?: { account: string; mint: string }[]
+} = {}) {
   if (!rpc || typeof compiled?.tx !== 'string' || !Array.isArray(accounts) || !Array.isArray(tokenAccounts)) {
     throw new UserError('Atomic transaction simulation inputs are unavailable.')
   }
