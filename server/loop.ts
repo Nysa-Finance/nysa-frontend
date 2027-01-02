@@ -1475,11 +1475,43 @@ export async function buildLoopOpenApplication({
   }
 }
 
+// Which token Kamino lends for a moment to close a loop. Lending the collateral takes about the debt's worth of it out of
+// the reserve, and the position's own collateral leaves that same reserve before the loan is returned: a loop holding
+// about half of a collateral-only reserve can't close that way (Kamino 6008). Lending the debt needs only the debt free.
+export function closeFlashBorrowType({
+  deposited,
+  borrowed,
+  priceCollToDebt,
+  collateralAvailable,
+  debtAvailable,
+  collateralName,
+  debtName,
+}) {
+  const amount = (value) => Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })
+  const only = (available, name) =>
+    `this market has only ${amount(available)} ${name} available right now. Try again later.`
+  // The last loop in a market holds all of its collateral: a rounding difference must not refuse it.
+  if (deposited.gt(new Decimal(collateralAvailable).mul('1.0001')))
+    throw new LoopPreviewError(
+      `Closing this loop returns ${amount(deposited)} ${collateralName}, and ${only(collateralAvailable, collateralName)}`,
+    )
+  const room = new Decimal(collateralAvailable).minus(deposited)
+  const loan = borrowed.div(priceCollToDebt)
+  // 0.5% slippage plus up to 1% of price impact on top of the oracle price.
+  if (room.gte(loan.mul('1.015'))) return 'coll'
+  // The SDK adds a few seconds of interest to the debt it borrows.
+  if (borrowed.mul('1.0001').lte(debtAvailable)) return 'debt'
+  if (room.gte(loan)) return 'coll' // may still fit: the simulation decides
+  throw new LoopPreviewError(
+    `To close this loop Kamino lends ${amount(borrowed)} ${debtName} for a moment, and ${only(debtAvailable, debtName)}`,
+  )
+}
+
 // Only for the exact wallet-owned Nysa Multiply PDA.
 export async function buildLoopCloseApplication({
   wallet,
   position,
-  flashBorrowType = 'coll',
+  flashBorrowType: requestedFlashBorrowType,
   validateRoute = validateProviderSwapInstructions,
   localForkSimulation = false,
   localForkRpcUrl,
@@ -1524,6 +1556,20 @@ export async function buildLoopCloseApplication({
   if (!deposited.gt(0)) throw new LoopPreviewError('The selected Multiply obligation has no collateral to close.')
   const collateralPrice = positiveDecimal(fresh.collateralReserve.getOracleMarketPrice(), 'collateral oracle price')
   const liabilityPrice = positiveDecimal(fresh.liabilityReserve.getOracleMarketPrice(), 'debt oracle price')
+  const priceCollToDebt = collateralPrice.div(liabilityPrice)
+  const available = (reserve) =>
+    new Decimal(String(reserve.getLiquidityAvailableAmount())).div(String(reserve.getMintFactor()))
+  const flashBorrowType =
+    requestedFlashBorrowType ??
+    closeFlashBorrowType({
+      deposited,
+      borrowed,
+      priceCollToDebt,
+      collateralAvailable: available(fresh.collateralReserve),
+      debtAvailable: available(fresh.liabilityReserve),
+      collateralName: fresh.collateral.name,
+      debtName: fresh.liability.name,
+    })
   const callbacks =
     suppliedCallbacks ??
     createKaminoSwapCallbacks({
@@ -1542,7 +1588,7 @@ export async function buildLoopCloseApplication({
     deposited,
     borrowed,
     withdrawAmount: deposited,
-    priceCollToDebt: collateralPrice.div(liabilityPrice),
+    priceCollToDebt,
     slippagePct: sdkSlippagePctFromBps(50),
     isClosingPosition: true,
     selectedTokenMint: address(fresh.collateral.mint), // only the collateral that repays the debt is swapped; the rest returns to the wallet as collateral
